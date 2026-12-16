@@ -193,24 +193,6 @@ export default class SubscriptionsController implements BotController {
         }
     }
 
-    static async broadcastToSubscribers(
-        bot: HackerEmbassyBot,
-        subscriptions: { user_id: number }[],
-        message: string,
-        originalMsg: Nullable<Message> = null
-    ): Promise<number> {
-        const results = await executeOverTime(
-            subscriptions.map(s => () => bot.sendMessageExt(s.user_id, message, originalMsg)),
-            DEFAULT_NOTIFICATIONS_RATE_LIMIT,
-            error => {
-                logger.error(error);
-                return null;
-            }
-        );
-
-        return results.filter(r => r !== null).length;
-    }
-
     @Route(["addtopic", "createtopic"], /(\S+)(?: (.*))?/, match => [match[1], match[2]])
     @UserRoles(Members)
     static async addTopicHandler(bot: HackerEmbassyBot, msg: Message, topicname: string, topicdescription: string) {

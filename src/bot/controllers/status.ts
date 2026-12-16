@@ -17,6 +17,7 @@ import { SpaceClimate } from "@services/embassy/hass";
 import logger from "@services/common/logger";
 import { getTodayEventsCached, HSEvent } from "@services/external/googleCalendar";
 import { spaceService } from "@services/domain/space";
+import SubscriptionsService from "@services/domain/subscriptions";
 import { hasRole, userService } from "@services/domain/user";
 import { openAI } from "@services/neural/openai";
 import telemetry from "@services/common/telemetry";
@@ -48,6 +49,7 @@ import { REPLACE_MARKER } from "../core/constants";
 import * as helpers from "../core/helpers";
 import * as TextGenerators from "../text";
 import { OptionalParam } from "../core/helpers";
+import SubscriptionsController from "./subscriptions";
 
 const botConfig = config.get<BotConfig>("bot");
 
@@ -220,9 +222,9 @@ export default class StatusController implements BotController {
         const bottomControls: InlineKeyboardButton[] = short
             ? [InlineButton(t("status.buttons.refresh"), "status", { flags: ButtonFlags.Editing, params: short })]
             : [
-                  InlineButton(t("status.buttons.refresh"), "status", { flags: ButtonFlags.Editing, params: short }),
-                  InlineButton(t("general.buttons.menu"), "startpanel", { flags: ButtonFlags.Editing, deeplink: "public" }),
-              ];
+                InlineButton(t("status.buttons.refresh"), "status", { flags: ButtonFlags.Editing, params: short }),
+                InlineButton(t("general.buttons.menu"), "startpanel", { flags: ButtonFlags.Editing, deeplink: "public" }),
+            ];
 
         return [checkInControls, goingControls, bottomControls].filter(group => group.length > 0);
     }
@@ -391,6 +393,13 @@ export default class StatusController implements BotController {
                 : helpers.userLink(state.changer);
 
             await bot.sendMessageExt(botConfig.chats.alerts, t("status.open-alert", { user }), null);
+            const openTopic = SubscriptionsService.getTopic("open");
+            if (openTopic) {
+                const subscriptions = SubscriptionsService.getSubscriptionsByTopic(openTopic);
+                if (subscriptions.length > 0) {
+                    await SubscriptionsController.broadcastToSubscribers(bot, subscriptions, "🔓 Space is open!");
+                }
+            }
         } catch (error) {
             logger.error(error);
         }
@@ -516,18 +525,18 @@ export default class StatusController implements BotController {
 
         const inline_keyboard = gotIn
             ? [
-                  [
-                      InlineButton(t("status.buttons.inandin"), "in", { display: "groups" }),
-                      InlineButton(t("status.buttons.inandout"), "out", { display: "groups" }),
-                  ],
-                  [InlineButton(t("status.buttons.whoinside"), "status", { deeplink: "public" })],
-              ]
+                [
+                    InlineButton(t("status.buttons.inandin"), "in", { display: "groups" }),
+                    InlineButton(t("status.buttons.inandout"), "out", { display: "groups" }),
+                ],
+                [InlineButton(t("status.buttons.whoinside"), "status", { deeplink: "public" })],
+            ]
             : [
-                  [
-                      InlineButton(t("status.buttons.repeat"), "in"),
-                      InlineButton(t("status.buttons.open"), "open", { style: "danger" }),
-                  ],
-              ];
+                [
+                    InlineButton(t("status.buttons.repeat"), "in"),
+                    InlineButton(t("status.buttons.open"), "open", { style: "danger" }),
+                ],
+            ];
 
         return bot.sendMessageExt(msg.chat.id, message, msg, {
             reply_markup: {
@@ -587,18 +596,18 @@ export default class StatusController implements BotController {
 
         const inline_keyboard = gotOut
             ? [
-                  [
-                      InlineButton(t("status.buttons.outandout"), "out", { display: "groups" }),
-                      InlineButton(t("status.buttons.outandin"), "in", { display: "groups" }),
-                  ],
-                  [InlineButton(t("status.buttons.whoinside"), "status", { deeplink: "public" })],
-              ]
+                [
+                    InlineButton(t("status.buttons.outandout"), "out", { display: "groups" }),
+                    InlineButton(t("status.buttons.outandin"), "in", { display: "groups" }),
+                ],
+                [InlineButton(t("status.buttons.whoinside"), "status", { deeplink: "public" })],
+            ]
             : [
-                  [
-                      InlineButton(t("status.buttons.repeat"), "out"),
-                      InlineButton(t("status.buttons.open"), "open", { style: "danger" }),
-                  ],
-              ];
+                [
+                    InlineButton(t("status.buttons.repeat"), "out"),
+                    InlineButton(t("status.buttons.open"), "open", { style: "danger" }),
+                ],
+            ];
 
         const sentMessage = await bot.sendMessageExt(msg.chat.id, message, msg, {
             reply_markup: {
@@ -760,12 +769,12 @@ export default class StatusController implements BotController {
             for (const user of usersToUpdateSet.values()) {
                 const success = checkInside
                     ? userService.letIn(
-                          user,
-                          UserStateChangeType.Auto,
-                          new Date(),
-                          undefined,
-                          user.autoinside === AutoInsideMode.Ghost
-                      )
+                        user,
+                        UserStateChangeType.Auto,
+                        new Date(),
+                        undefined,
+                        user.autoinside === AutoInsideMode.Ghost
+                    )
                     : userService.letOut(user, UserStateChangeType.Auto);
 
                 if (success) {

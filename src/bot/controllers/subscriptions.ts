@@ -131,17 +131,7 @@ export default class SubscriptionsController implements BotController {
             context.messageThreadId = undefined;
 
             const message = t("topics.notify.message", { topic: topicname, text });
-
-            const results = await executeOverTime(
-                subscriptions.map(s => () => bot.sendMessageExt(s.user_id, message, msg)),
-                DEFAULT_NOTIFICATIONS_RATE_LIMIT,
-                error => {
-                    logger.error(error);
-                    return null;
-                }
-            );
-
-            const received = results.filter(r => r !== null).length;
+            const received = await SubscriptionsController.broadcastToSubscribers(bot, subscriptions, message, msg);
 
             context.messageThreadId = topicId;
 
@@ -150,6 +140,24 @@ export default class SubscriptionsController implements BotController {
             await bot.sendMessageExt(msg.chat.id, t("topics.general.errors.generic"), msg);
             logger.error(error);
         }
+    }
+
+    static async broadcastToSubscribers(
+        bot: HackerEmbassyBot,
+        subscriptions: { user_id: number }[],
+        message: string,
+        originalMsg: Nullable<Message> = null
+    ): Promise<number> {
+        const results = await executeOverTime(
+            subscriptions.map(s => () => bot.sendMessageExt(s.user_id, message, originalMsg)),
+            DEFAULT_NOTIFICATIONS_RATE_LIMIT,
+            error => {
+                logger.error(error);
+                return null;
+            }
+        );
+
+        return results.filter(r => r !== null).length;
     }
 
     @Route(["topics"], OptionalParam(/(all)/), match => [match[1]])
@@ -183,6 +191,24 @@ export default class SubscriptionsController implements BotController {
             await bot.sendMessageExt(msg.chat.id, t("topics.general.errors.generic"), msg);
             logger.error(error);
         }
+    }
+
+    static async broadcastToSubscribers(
+        bot: HackerEmbassyBot,
+        subscriptions: { user_id: number }[],
+        message: string,
+        originalMsg: Nullable<Message> = null
+    ): Promise<number> {
+        const results = await executeOverTime(
+            subscriptions.map(s => () => bot.sendMessageExt(s.user_id, message, originalMsg)),
+            DEFAULT_NOTIFICATIONS_RATE_LIMIT,
+            error => {
+                logger.error(error);
+                return null;
+            }
+        );
+
+        return results.filter(r => r !== null).length;
     }
 
     @Route(["addtopic", "createtopic"], /(\S+)(?: (.*))?/, match => [match[1], match[2]])

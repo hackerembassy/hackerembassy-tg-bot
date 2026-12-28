@@ -28,8 +28,10 @@ export function createErrorMiddleware(logger: Logger): ErrorRequestHandler {
 
 export function createDebugMiddleware(): RequestHandler {
     return function debug(req, res, next): void {
+        const { method, originalUrl, headers } = req;
+        const authorization = headers.authorization && "[redacted]";
         // eslint-disable-next-line no-console
-        console.log(req);
+        console.log({ method, originalUrl, headers: { ...headers, authorization }, body: req.body as unknown });
         next();
     };
 }

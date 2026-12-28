@@ -10,7 +10,7 @@ import { anyItemIsInList, filterFulfilled } from "@utils/filters";
 import { AvailableConditioner, ConditionerActions, ConditionerStatus, SpaceClimate } from "./hass";
 import { PrinterStatusResult } from "./printer3d";
 import { UnlockMethod } from "./door";
-import rsa from "./rsa";
+import { signRequest } from "./signature";
 import logger from "../common/logger";
 
 const embassyApiConfig = config.get<EmbassyApiConfig>("embassy-api");
@@ -108,8 +108,7 @@ class EmbassyService {
             `/space/unlock`,
             "POST",
             { from: opener.username ?? opener.userid, method: UnlockMethod.HTTP },
-            20000,
-            true
+            20000
         );
 
         if (!response.ok)
@@ -303,14 +302,13 @@ class EmbassyService {
         return embassyRequest.json();
     }
 
-    private async requestToEmbassy(
-        endpoint: string,
-        method: "GET" | "POST" = "GET",
-        body?: unknown,
-        timeout: number = 15000,
-        secure = true
-    ) {
-        const authorization = secure && this.unlockKey ? await rsa.encrypt(this.unlockKey) : undefined;
+    private async requestToEmbassy(endpoint: string, method: "GET" | "POST" = "GET", body?: unknown, timeout: number = 15000) {
+        const url = `${EmbassyBase}${endpoint}`;
+        const payload = body ? JSON.stringify(body) : "{}";
+        const { pathname, search } = new URL(url);
+        const authorization = this.unlockKey
+            ? signRequest(this.unlockKey, { method, path: pathname + search, body: payload })
+            : undefined;
 
         const options = {
             headers: {
@@ -322,9 +320,9 @@ class EmbassyService {
             timeout,
         } as RequestInit;
 
-        if (method === "POST") options.body = body ? JSON.stringify(body) : "{}";
+        if (method === "POST") options.body = payload;
 
-        return await fetchWithTimeout(`${EmbassyBase}${endpoint}`, options);
+        return await fetchWithTimeout(url, options);
     }
 }
 

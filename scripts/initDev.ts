@@ -1,15 +1,13 @@
 /* eslint-disable no-console */
-import { execSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 
 import { getOrCreateDb } from "@data/scripts";
 import { PROJECT_ROOT } from "@utils/filesystem";
 
-console.log(
-    "[DEV] Preparing bot before the first launch.\n ! You need to have ssh-keygen installed in PATH to succesfully generate keys for embassy API"
-);
+console.log("[DEV] Preparing bot before the first launch.");
 
 getOrCreateDb(path.join(PROJECT_ROOT, "db/data.db"), true);
 
@@ -39,7 +37,7 @@ const tgBotApiToken = await rl.question("\nEnter your telegram api token from @B
 // Create .env file
 const envData = `HACKERBOTTOKEN="${tgBotApiToken}"
     LUCITOKEN="_"
-    UNLOCKKEY="_"
+    UNLOCKKEY="${randomBytes(32).toString("hex")}"
     MQTTUSER="_"
     MQTTPASSWORD="_"
     WIFIUSER="_"
@@ -61,16 +59,6 @@ const envData = `HACKERBOTTOKEN="${tgBotApiToken}"
     `;
 
 writeFileSync(".env", envData);
-
-// Create config/sec directory
-if (!existsSync("./config/sec")) {
-    mkdirSync("./config/sec", { recursive: true });
-}
-
-// Generate SSH key pair
-execSync("ssh-keygen -b 1024 -t rsa -f ./config/sec/priv.key -q -N '' -m pem <<< y");
-// Rename pub.key file
-renameSync("./config/sec/priv.key.pub", "./config/sec/pub.key");
 
 // Success
 console.log("\nDone\n");

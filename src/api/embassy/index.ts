@@ -1,7 +1,6 @@
 import path from "node:path";
 
 import config from "config";
-import cors from "cors";
 import express from "express";
 
 import { EmbassyApiConfig } from "@config";
@@ -24,9 +23,8 @@ const port = embassyApiConfig.service.port;
 const app = express();
 const staticPath = path.join(PROJECT_ROOT, embassyApiConfig.service.static);
 
-if (process.env["BOTDEBUG"] === "true") app.use(createDebugMiddleware());
-app.use(cors());
 app.use(express.json());
+if (process.env["BOTDEBUG"] === "true") app.use(createDebugMiddleware());
 app.use(express.static(staticPath));
 app.use(createErrorMiddleware(logger));
 
@@ -52,6 +50,9 @@ app.get("/{*splat}", (_, res) => {
 });
 
 export function StartEmbassyApi() {
+    const unlockKey = process.env["UNLOCKKEY"];
+    if (!(unlockKey && unlockKey.length > 0)) throw new Error("UNLOCKKEY must not be empty");
+
     app.listen(port);
     logger.info(`Embassy Api is ready to accept requests on port ${port}`);
 }

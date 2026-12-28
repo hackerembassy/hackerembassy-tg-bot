@@ -4,7 +4,7 @@ Follow these steps to deploy the embassy-api service:
 
 1. Create a folder for the service (e.g., embassy-api).
 2. Create a `.env` file with the necessary tokens. You can use the provided `.env.template` as a reference.
-3. Add a `sec` folder to the service directory and place the `priv.key` and `pub.key` files from the bot server inside it.
+3. Set `UNLOCKKEY` to the same value the bot uses and keep the host clock synced (NTP). The `sec` folder is only needed for a `production.json` config override.
 4. Add a `static` folder with mp3 sounds for /play
 5. Authenticate yourself on `ghcr.io/hackerembassy` by running the following command:
     ```bash

@@ -68,7 +68,7 @@ All main dependencies in the cloud and internal service are installed using npm 
 3. Install dependencies with the command
    npm install
 4. Get a token for your test bot from the bot https://t.me/BotFather
-5. Prepare the bot for the first launch (ssh-keygen must be added to PATH)
+5. Prepare the bot for the first launch
    npm run init
 6. Start the bot in automatic restart mode when the source code changes
    npm run dev - bot only
@@ -122,7 +122,7 @@ If you want this bot to serve SpaceApi, you can create your own spaceapi templat
 HACKERBOTTOKEN - Telegram API token
 BOTDEBUG - Enables debug logging/behavior when set
 LUCITOKEN - Token for Luci (router) API access
-UNLOCKKEY - Key for secure integrations between Bot and embassy API
+UNLOCKKEY - Shared secret signing requests from the bot to the embassy API
 MQTTUSER - Broker username
 MQTTPASSWORD - Broker password
 WIFIUSER - Keenetic router username
@@ -147,7 +147,7 @@ You can use a .env file in the root folder for development. Check the .env.examp
 
 ### Additional notes
 
-To interact between the bot and the service, you will need to have a "config/sec" folder with rsa keys in the pub.key and priv.key files.
-Also, the UNLOCKKEY environment variable must be the same on the bot and on the service.
+The UNLOCKKEY environment variable must be the same on the bot and on the service, and should be long and random (`openssl rand -hex 32`).
+Requests are signed with a timestamp, so the clocks of both hosts must be in sync.
 Check the port settings in the config folder.
 For local development, it is better to create your own configuration in the config/local.json file

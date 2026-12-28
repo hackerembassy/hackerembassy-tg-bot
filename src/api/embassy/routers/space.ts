@@ -4,26 +4,35 @@ import { alarm, displays } from "@services/embassy/hass";
 import logger from "@services/common/logger";
 import DoorLock, { UnlockMethod } from "@services/embassy/door";
 
-import { createEncryptedAuthMiddleware } from "../middleware";
+import { createRateLimitMiddleware, createSignedAuthMiddleware } from "../middleware";
 
 const router = Router();
 
-const encryptedAuthRequired = createEncryptedAuthMiddleware();
+const signedAuthRequired = createSignedAuthMiddleware();
+// Applied after auth, so unsigned requests can't use up the limit
+const unlockRateLimit = createRateLimitMiddleware(10, 60_000);
+const alarmRateLimit = createRateLimitMiddleware(10, 60_000);
 
-router.post("/unlock", encryptedAuthRequired, async (req: RequestWithBody<{ method?: "MQTT" | "HTTP" }>, res: Response) => {
-    try {
-        const method = req.body.method === "HTTP" ? UnlockMethod.HTTP : UnlockMethod.MQTT;
-        const success = await DoorLock.unlock(method);
+router.post(
+    "/unlock",
+    signedAuthRequired,
+    unlockRateLimit,
+    async (req: RequestWithBody<{ method?: "MQTT" | "HTTP"; from?: string }>, res: Response) => {
+        try {
+            const method = req.body.method === "HTTP" ? UnlockMethod.HTTP : UnlockMethod.MQTT;
+            logger.info(`Door unlock requested by ${req.body.from ?? "unknown"}`);
+            const success = await DoorLock.unlock(method);
 
-        if (!success) return void res.status(500).send({ message: `Failed to unlock the door using ${method}` });
+            if (!success) return void res.status(500).send({ message: `Failed to unlock the door using ${method}` });
 
-        res.status(200).send({ message: `Door is unlocked using ${method}` });
-    } catch {
-        res.status(500).send({ error: "Failed to unlock the door" });
+            res.status(200).send({ message: `Door is unlocked using ${method}` });
+        } catch {
+            res.status(500).send({ error: "Failed to unlock the door" });
+        }
     }
-});
+);
 
-router.post("/alarm", encryptedAuthRequired, async (req: RequestWithBody<{ state?: "disarm" }>, res: Response) => {
+router.post("/alarm", signedAuthRequired, alarmRateLimit, async (req: RequestWithBody<{ state?: "disarm" }>, res: Response) => {
     try {
         if (req.body.state !== "disarm") return void res.status(400).send("Unsupported alarm state");
 

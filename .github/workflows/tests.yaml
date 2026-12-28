@@ -1,6 +1,7 @@
 name: Tests and Sonar analysis
 
 on:
+    workflow_dispatch:
     push:
         branches:
             - main
@@ -22,6 +23,12 @@ permissions:
 jobs:
     test:
         runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            id-token: write
+        env:
+            # Fork and Dependabot PRs can't get an OIDC token
+            RUN_SONAR: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -34,9 +41,16 @@ jobs:
             - run: npm ci
             - run: npm run test:ci
 
+            - name: SonarCloud Auth
+              id: sonar-auth
+              uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+              if: env.RUN_SONAR == 'true'
+              with:
+                  export-env: false
+
             - name: SonarCloud Scan
               uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-              if: github.event_name != 'pull_request'
+              if: env.RUN_SONAR == 'true'
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+                  SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}

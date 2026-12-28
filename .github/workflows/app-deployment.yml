@@ -50,7 +50,7 @@ jobs:
             - uses: ./.github/actions/deploy
               with:
                   ssh_user: ci
-                  ssh_identity: ${{ vars.deploy_target_identity }}
+                  ssh_identity: ${{ secrets.deploy_target_identity }}
                   ssh_host: ${{ secrets.deploy_target_host }}
                   ssh_port: ${{ secrets.deploy_target_port }}
                   ssh_key: ${{ secrets.deploy_target_key }}

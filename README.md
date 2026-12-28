@@ -58,7 +58,7 @@ The bot is hosted on a VPS located at gateway.hackem.cc. The service, embassy-ap
 
 ## Dependencies
 
-Node v26.14.0 (LTS)
+Node v26.15.1 (LTS)
 All main dependencies in the cloud and internal service are installed using npm i
 
 ## Local deployment

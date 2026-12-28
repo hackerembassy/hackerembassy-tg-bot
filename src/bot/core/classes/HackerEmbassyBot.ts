@@ -147,7 +147,7 @@ const PARAMS_ALLOWED_FROM_BUTTONS = [
     "wiki",
 ];
 
-// "/start cmd__a__b" becomes "/cmd a b", message modifiers like -forward are not accepted
+// "/start cmd__a__b" becomes "/cmd a b", message modifiers like -silent are not accepted
 function parseDeeplink(text?: string): Optional<string> {
     const match = /^\/start(?:@(\w+))? (.*)/.exec(text ?? "");
 
@@ -191,7 +191,6 @@ export default class HackerEmbassyBot extends TelegramBot {
     public pollingError: Error | null = null;
     public autoRemoveChats: number[] = [];
     public readonly chatBridge = new ChatBridge();
-    public forwardTarget = botConfig.chats.main;
 
     // Routes
     private readonly commandRouter = new CommandRouter(botConfig.name);
@@ -348,7 +347,7 @@ export default class HackerEmbassyBot extends TelegramBot {
         );
     }
 
-    // Shared by sendPhotoExt/sendAnimationExt: mode/forward resolution, inline keyboard stripping
+    // Shared by sendPhotoExt/sendAnimationExt: mode resolution, inline keyboard stripping
     // in static mode, caption markdown conversion, file-id caching, pin-on-send and history push.
     // `send` performs the actual Telegram API call, `getFileId` reads back the id to cache.
     private async sendMediaExt<T extends SendPhotoOptions | SendAnimationOptions>(
@@ -374,20 +373,18 @@ export default class HackerEmbassyBot extends TelegramBot {
         //@ts-expect-error typescript should filter ReadableStream from FileInput but it doesn't
         const mediaHash = noCache || isFileId || media instanceof Stream ? null : hashMD5(media);
         const cachedFileId = mediaHash ? this.botState.fileIdCache.get(mediaHash) : null;
-
-        const targetChat = this.targetChat(chatId, msg);
         const preparedOptions = this.applyMessageContext(options, msg);
         let message: Message;
 
         try {
-            message = await send(targetChat, cachedFileId ?? media, preparedOptions);
+            message = await send(chatId, cachedFileId ?? media, preparedOptions);
         } catch (error) {
             if (!cachedFileId || !mediaHash || !isFileIdRejection(error)) throw error;
 
             // stale file_id (e.g. bot token changed): forget it and upload the original media again
             logger.warn(`Cached file_id for ${mediaHash} was rejected, re-uploading`);
             this.botState.fileIdCache.delete(mediaHash);
-            message = await send(targetChat, media, preparedOptions);
+            message = await send(chatId, media, preparedOptions);
         }
 
         const newFileId = getFileId(message);
@@ -428,11 +425,7 @@ export default class HackerEmbassyBot extends TelegramBot {
         const buffers = photos.map(photo => (photo instanceof Buffer ? photo : Buffer.from(photo as ArrayBuffer)));
         const imageOpts = buffers.map(buf => ({ type: "photo", media: buf as unknown as string }));
 
-        const messages = await super.sendMediaGroup(
-            this.targetChat(chatId, msg),
-            imageOpts,
-            this.applyMessageContext(options, msg)
-        );
+        const messages = await super.sendMediaGroup(chatId, imageOpts, this.applyMessageContext(options, msg));
 
         for (const message of messages) {
             this.botMessageHistory.push(chatId, { messageId: message.message_id, text: message.caption });
@@ -567,11 +560,7 @@ export default class HackerEmbassyBot extends TelegramBot {
         const mode = context?.mode;
 
         if (!msg || !mode?.silent) {
-            const message = await this.sendMessage(
-                this.targetChat(chatId, msg),
-                preparedText,
-                this.applyMessageContext(preparedOptions, msg)
-            );
+            const message = await this.sendMessage(chatId, preparedText, this.applyMessageContext(preparedOptions, msg));
 
             if (context?.user && mode?.pin) {
                 this.tryPinChatMessage(message, context.user);
@@ -612,7 +601,7 @@ export default class HackerEmbassyBot extends TelegramBot {
     }
 
     sendChatAction(chatId: ChatId, action: string, msg: Message, options: SendChatActionOptions = {}): Promise<boolean> {
-        return super.sendChatAction(this.targetChat(chatId, msg), action, this.applyMessageContext(options, msg));
+        return super.sendChatAction(chatId, action, this.applyMessageContext(options, msg));
     }
 
     async sendLongMessage(chatId: ChatId, text: string, msg: Message, options: SendMessageOptions = {}): Promise<void> {
@@ -731,12 +720,6 @@ export default class HackerEmbassyBot extends TelegramBot {
                     return this.copyMessage(chatId, message.chat.id, message.message_id).catch(error => logger.error(error));
             }
 
-            // Change forward target if needed
-            if (message.chat_shared?.chat_id) {
-                this.forwardTarget = message.chat_shared.chat_id;
-                return;
-            }
-
             // Get command from message text or a deeplink
             const deeplink = parseDeeplink(message.text);
             const rawCommandText = deeplink ?? (message.text ?? message.caption)!;
@@ -821,6 +804,7 @@ export default class HackerEmbassyBot extends TelegramBot {
                 textToMatch = textToMatch.replace(modifier, "");
             }
 
+            messageContext.mode.live &&= hasRole(user, "member", "admin");
             messageContext.mode.secret = this.isSecretModeAllowed(message, messageContext);
 
             const matchedParams = this.commandRouter.matchParams(route, textToMatch);
@@ -870,6 +854,8 @@ export default class HackerEmbassyBot extends TelegramBot {
         context.language = isSupportedLanguage(user.language) ? user.language : DEFAULT_LANGUAGE;
         context.isButtonResponse = true;
 
+        if (isBanned(user)) return;
+
         // Extract command or user verification request
         if (data.vId)
             return callbackQuery.from.id === data.vId
@@ -879,7 +865,7 @@ export default class HackerEmbassyBot extends TelegramBot {
         if (!data.cmd) throw new Error("Missing calback command");
 
         // Check restritions
-        if (isBanned(user) || !this.canUserCallCommand(user, data.cmd)) return;
+        if (!this.canUserCallCommand(user, data.cmd)) return;
         if (!hasRole(user, "admin") && !this.canCallCommandInChat(msg.chat.id, data.cmd)) return;
 
         // Get route handler
@@ -1157,11 +1143,6 @@ export default class HackerEmbassyBot extends TelegramBot {
         return super.restrictChatMember(chatId, userId, options);
     }
     //#endregion
-
-    // Where a reply really goes: -forward reposts it to forwardTarget
-    private targetChat(chatId: ChatId, msg: Nullable<Message>): ChatId {
-        return msg && this.context(msg).mode.forward ? this.forwardTarget : chatId;
-    }
 
     // Per-message tweaks shared by the *Ext senders: static mode drops the keyboard, replies stay in their topic
     private applyMessageContext<T extends object>(options: T, msg: Nullable<Message>): WithMessageThreadId<T> {

@@ -192,7 +192,13 @@ export class OpenWebUI {
         return response.body.pipe(split2()).pipe(wrapOllamaChunk()) as DeltaStream;
     }
 
-    private async generateOpenAiChatBase(prompt: string, image: string | undefined, model: string, stream: boolean) {
+    private async generateOpenAiChatBase(
+        prompt: string,
+        image: string | undefined,
+        model: string,
+        stream: boolean,
+        useTools: boolean
+    ) {
         const headers = {
             Authorization: `Bearer ${this.apiKey}`,
             "Content-Type": "application/json",
@@ -213,7 +219,7 @@ export class OpenWebUI {
             model,
             messages: [{ role: "user", content }],
             stream,
-            tool_ids: neuralConfig.openwebui.toolIds,
+            tool_ids: useTools ? neuralConfig.openwebui.toolIds : undefined,
         };
 
         const response = await fetch(`${this.base}/api/chat/completions`, {
@@ -230,8 +236,8 @@ export class OpenWebUI {
         return response;
     }
 
-    async generateOpenAiStream(prompt: string, image?: string, model: string = OpenWebUI.defaultModel) {
-        const response = await this.generateOpenAiChatBase(prompt, image, model, true);
+    async generateOpenAiStream(prompt: string, image?: string, model: string = OpenWebUI.defaultModel, useTools = true) {
+        const response = await this.generateOpenAiChatBase(prompt, image, model, true, useTools);
 
         if (!response.body) {
             throw new Error("Streaming not supported: no response body.");
@@ -240,8 +246,13 @@ export class OpenWebUI {
         return response.body.pipe(split2()).pipe(wrapOpenAiChunk()) as DeltaStream;
     }
 
-    async generateOpenAi(prompt: string, image?: string, model: string = OpenWebUI.defaultModel): Promise<string> {
-        const response = await this.generateOpenAiChatBase(prompt, image, model, false);
+    async generateOpenAi(
+        prompt: string,
+        image?: string,
+        model: string = OpenWebUI.defaultModel,
+        useTools = true
+    ): Promise<string> {
+        const response = await this.generateOpenAiChatBase(prompt, image, model, false, useTools);
         const body = (await response.json()) as ChatCompletionResponse;
 
         return body.choices[0].message.content;

@@ -1,5 +1,9 @@
 import request from "supertest";
 
+import usersRepository from "@data/repositories/users";
+import { TEST_USERS } from "@data/seed";
+import { userService } from "@services/domain/user";
+
 import textRouter from "@hackemapi/bot/routers/text";
 
 import { appWith } from "../helpers";
@@ -24,6 +28,26 @@ describe("Bot HTTP API /text router:", () => {
 
         expect(response.status).toBe(200);
         expect(response.text.length).toBeGreaterThan(0);
+    });
+
+    test("/text/status escapes user notes", async () => {
+        userService.setGoingState(TEST_USERS.guest, true, "<img src=x>");
+
+        const response = await request(app).get("/text/status");
+
+        expect(response.text).toContain("&lt;img src=x&gt;");
+        expect(response.text).not.toContain("<img");
+    });
+
+    test("/text/status escapes names of users without a username", async () => {
+        const user = { ...TEST_USERS.guest, userid: 903, username: null, first_name: "<b>x</b>" };
+        usersRepository.addUser(user.userid, user.username);
+        usersRepository.updateUser(user.userid, { first_name: user.first_name });
+        userService.setGoingState(user, true);
+
+        const response = await request(app).get("/text/status");
+
+        expect(response.text).toContain("&lt;b&gt;x&lt;/b&gt;");
     });
 
     test("/text/sponsors responds (empty when there are no sponsors)", async () => {

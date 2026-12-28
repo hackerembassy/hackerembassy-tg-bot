@@ -112,7 +112,7 @@ export default class ServiceController implements BotController {
         try {
             const result = await bot.sendStreamedMessage(
                 msg.chat.id,
-                await openwebui.generateOpenAiStream(prompt, undefined, botConfig.history.summaryModel),
+                await openwebui.generateOpenAiStream(prompt, undefined, botConfig.history.summaryModel, false),
                 msg,
                 { parse_mode: "GFM" },
                 { initialMessage: progress, hiddenScope: "thinking" }
@@ -138,7 +138,6 @@ export default class ServiceController implements BotController {
     @AllowedChats(PublicChats)
     @FeatureFlag("dailydigest")
     static async sendDailyDigestHandler(bot: HackerEmbassyBot, msg: Nullable<Message>, targetChatId?: number) {
-        // Pass null, not msg, to sendMessageExt below - a "-forward" modifier on msg would redirect the reply elsewhere.
         if (msg && !NonTopicChats.includes(msg.chat.id)) {
             return bot.sendMessageExt(msg.chat.id, t("service.tldr.notready"), null);
         }
@@ -158,7 +157,7 @@ export default class ServiceController implements BotController {
                 if (message.text) prompt += `${message.from}: ${message.text}\n`;
             }
 
-            const summary = await openwebui.generateOpenAi(prompt, undefined, botConfig.history.digestModel);
+            const summary = await openwebui.generateOpenAi(prompt, undefined, botConfig.history.digestModel, false);
 
             if (!summary.trim()) return notifyEmpty();
 

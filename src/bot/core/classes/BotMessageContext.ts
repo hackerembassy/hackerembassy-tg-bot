@@ -14,7 +14,6 @@ export const DefaultModes: BotMessageContextMode = {
     pin: false,
     live: false,
     static: false,
-    forward: false,
     secret: false,
 };
 
@@ -38,10 +37,10 @@ export default class BotMessageContext {
     }
 
     public isAdminMode() {
-        return this.mode.admin && !this.mode.forward;
+        return this.mode.admin;
     }
 
     public isPrivate() {
-        return this.msg.chat.type === "private" && !this.mode.forward;
+        return this.msg.chat.type === "private";
     }
 }

@@ -1,4 +1,4 @@
-import { InlineKeyboardButton, KeyboardButton, Message } from "node-telegram-bot-api";
+import { InlineKeyboardButton, Message } from "node-telegram-bot-api";
 import config from "config";
 
 import { BotConfig } from "@config";
@@ -78,23 +78,6 @@ export default class AdminController implements BotController {
 
             return bot.sendMessageExt(currentChatId, `Failed to create a custom message: ${errorMessage}`, msg);
         }
-    }
-
-    @Route(["selecttarget", "target"])
-    @UserRoles(Admins)
-    static async selectForwardTargetHandler(bot: HackerEmbassyBot, msg: Message) {
-        const keyboardButton: KeyboardButton = {
-            text: "Select target chat",
-            request_chat: {
-                request_id: 1,
-                bot_is_member: true,
-                chat_is_channel: false,
-            },
-        };
-
-        await bot.sendMessageExt(msg.chat.id, "Changing forward target", msg, {
-            reply_markup: { keyboard: [[keyboardButton]], one_time_keyboard: true },
-        });
     }
 
     @Route(["getlogs", "logs", "log"])

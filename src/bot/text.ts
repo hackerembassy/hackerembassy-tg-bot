@@ -1,5 +1,6 @@
 import config from "config";
 
+import { escapeHtml } from "@utils/text";
 import { PrintersConfig, CalendarConfig, BotConfig, CurrencyConfig } from "@config";
 
 import { Fund, Need, Topic, User, UserStateEx, DonationEx, StateEx } from "@data/models";
@@ -42,6 +43,11 @@ const currencyConfig = config.get<CurrencyConfig>("currency");
 const botConfig = config.get<BotConfig>("bot");
 
 type FundListOptions = { showAdmin?: boolean; isHistory?: boolean; isApi?: boolean };
+
+// The public text API is served as HTML
+function publicSafe(text: Nullable<string>, isApi?: boolean) {
+    return isApi && text ? escapeHtml(text) : text;
+}
 
 export async function createFundList(
     funds: Optional<Fund[]>,
@@ -138,7 +144,7 @@ export function generateDonationsList(
         const donationIdPart = options.showAdmin ? `[#\`${donation.id}#\`] - ` : "";
         const donationUserName = donation.user.username
             ? formatUsername(donation.user.username, mode.mention, options.isApi)
-            : donation.user.first_name;
+            : publicSafe(donation.user.first_name, options.isApi);
         const accountantPart = options.showAdmin ? ` →  ${donation.accountant.username}` : "";
 
         donationList += `      ${donationIdPart}${donationUserName} - ${toBasicMoneyString(donation.value)} ${
@@ -200,7 +206,7 @@ export function getStatusMessage(
         // TODO rework this
         const name = userStatus.user.username
             ? formatUsername(userStatus.user.username, false, options.isApi)
-            : userStatus.user.first_name;
+            : publicSafe(userStatus.user.first_name, options.isApi);
         stateText += `${name} ${getUserBadgesWithStatus(userStatus)}\n`;
     }
 
@@ -209,8 +215,8 @@ export function getStatusMessage(
     for (const userStatus of going) {
         const name = userStatus.user.username
             ? formatUsername(userStatus.user.username, false, options.isApi)
-            : userStatus.user.first_name;
-        const notePart = userStatus.note ? `(${userStatus.note})` : "";
+            : publicSafe(userStatus.user.first_name, options.isApi);
+        const notePart = userStatus.note ? `(${publicSafe(userStatus.note, options.isApi)})` : "";
         stateText += `${name} ${getUserBadges(userStatus.user)} ${notePart}\n`;
     }
     stateText += "\n";

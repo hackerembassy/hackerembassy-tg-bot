@@ -26,6 +26,8 @@ const specialEntities = [
     },
 ] as const;
 
+type SpecialEntity = (typeof specialEntities)[number]["name"];
+
 function isSpecialEntity(name: string): boolean {
     return specialEntities.some(entity => entity.name === name);
 }
@@ -53,7 +55,8 @@ export function createAuthentificationMiddlware(): RequestHandler {
     };
 }
 
-export function createAuthorizationMiddleware(userroles: UserRole[]): RequestHandler {
+// Service tokens are only accepted where they are listed
+export function createAuthorizationMiddleware(userroles: UserRole[], entities: SpecialEntity[] = ["hass"]): RequestHandler {
     return function authz(req, res, next): void {
         if (!req.token) {
             logger.info(`Got request without authentication from ${req.ip}`);
@@ -61,7 +64,11 @@ export function createAuthorizationMiddleware(userroles: UserRole[]): RequestHan
             return;
         }
 
-        const allowed = req.entity && (isSpecialEntity(req.entity) || hasRole(req.user as User, ...userroles));
+        const allowed =
+            req.entity &&
+            (isSpecialEntity(req.entity)
+                ? entities.includes(req.entity as SpecialEntity)
+                : hasRole(req.user as User, ...userroles));
 
         if (!allowed) {
             logger.info(`Got request with invalid token from ${req.ip}`);
@@ -117,4 +124,4 @@ export function createOutlineVerificationMiddleware(token?: string): RequestHand
 export const authentificate = createAuthentificationMiddlware();
 export const allowMembers = createAuthorizationMiddleware(["member"]);
 export const allowTrustedMembers = createAuthorizationMiddleware(["member", "trusted"]);
-export const allowSpecialEntities = createAuthorizationMiddleware([]);
+export const allowSpecialEntities = createAuthorizationMiddleware([], ["hass", "terminal"]);

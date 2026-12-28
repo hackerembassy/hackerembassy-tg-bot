@@ -88,6 +88,8 @@ describe("Bot Service commands:", () => {
         try {
             await ServiceController.tldrHandler(mockBot, msg, "today");
             expect(mockBot.popResults()).toEqual(["service\\.tldr\\.progress", "The summary", "The summary"]);
+            // Chat history must not reach a model with tools
+            expect(request.mock.calls[0][3]).toBe(false);
         } finally {
             history.mockRestore();
             request.mockRestore();

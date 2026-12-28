@@ -217,7 +217,6 @@ export interface BotMessageContextMode {
     pin: boolean;
     live: boolean;
     static: boolean;
-    forward: boolean;
     secret: boolean;
 }
 

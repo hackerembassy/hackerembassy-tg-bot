@@ -176,7 +176,6 @@ export const AdminCommandsList: string = `
 /stoplive
 /setflag flag_name flag_value
 /getflags
-/target - Сменить чат для пересылки сообщений при -forward
 /copy target_id_or_alias - Скопировать сообщение в выбранный чат (в reply на сообщение)
 /linkchat - Привязать чат к текущему
 /unlinkchat - Отвязать чат от текущего
@@ -229,7 +228,6 @@ export const GlobalModifiers: string = `
 #\`-pin#\` - Вывод команды для закрепа (если поддерживается)
 #\`-live#\` - Текст команды будет обновляться (если поддерживается)
 #\`-admin#\` - Вспомогательные команды выведутся для админа и бухгалтера и в публичном чате
-#\`-forward#\` - Сообщение будет переадресовано в главный чат
 `;
 
 export const CommandsMap = {

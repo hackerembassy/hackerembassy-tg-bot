@@ -1,6 +1,7 @@
 import { Message } from "node-telegram-bot-api";
 
 import logger from "@services/common/logger";
+import { hasRole } from "@services/domain/user";
 import SubscriptionsService from "@services/domain/subscriptions";
 import { splitArray } from "@utils/common";
 
@@ -64,6 +65,9 @@ export default class SubscriptionsController implements BotController {
             const topic = SubscriptionsService.getTopic(topicname);
 
             if (!topic) return bot.sendMessageExt(msg.chat.id, t("topics.general.notfound", { topic: topicname }), msg);
+
+            const isPseudoTopic = SubscriptionsService.getPseudoTopics().some(pseudo => pseudo.name === topic.name);
+            if (isPseudoTopic && !hasRole(bot.context(msg).user, "member", "admin")) return bot.sendRestrictedMessage(msg);
 
             const subscriptions = SubscriptionsService.getSubscriptionsByTopic(topic);
 

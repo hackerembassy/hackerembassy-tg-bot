@@ -11,6 +11,10 @@ export function isEmoji(message: string): boolean {
     );
 }
 
+export function escapeHtml(text: string): string {
+    return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 export function equalsIns(str1: Nullable<string>, str2: Nullable<string>): boolean {
     return str1?.toLowerCase() === str2?.toLowerCase();
 }

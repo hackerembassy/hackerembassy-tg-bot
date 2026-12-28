@@ -1,5 +1,9 @@
+import { ChatFullInfo, Message } from "node-telegram-bot-api";
+
 import fundsRepository from "@data/repositories/funds";
+import usersRepository from "@data/repositories/users";
 import { TEST_USERS } from "@data/seed";
+import { userService } from "@services/domain/user";
 
 import { createMockBot, createMockCallbackQuery, createMockMessage } from "../../mocks/bot";
 
@@ -50,12 +54,9 @@ describe("Command input validation:", () => {
     });
 
     test("modifiers need a space before them", async () => {
-        const forward = jest.spyOn(mockBot, "sendMessage");
+        await mockBot.processUpdate(createMockMessage("/start going__x-silent", TEST_USERS.guest));
 
-        await mockBot.processUpdate(createMockMessage("/start going__x-forward", TEST_USERS.guest));
-
-        expect(forward.mock.calls.map(call => call[0])).toEqual([TEST_USERS.guest.userid]);
-        forward.mockRestore();
+        expect(userService.getPeopleGoing().map(state => state.note)).toContain("x-silent");
         mockBot.popResults();
     });
 
@@ -164,5 +165,50 @@ describe("Sensitive replies:", () => {
         await mockBot.processUpdate(createMockMessage("/token set", TEST_USERS.accountant));
 
         expect(push).toHaveBeenCalledWith(TEST_USERS.accountant.userid, { messageId: 1, text: "[hidden]" });
+    });
+});
+
+describe("Member only actions:", () => {
+    const mockBot = createMockBot();
+
+    test.each(["members", "debtors"])("guests cannot tag %s", async topic => {
+        await mockBot.processUpdate(createMockMessage(`/tag ${topic}`, TEST_USERS.guest));
+
+        expect(mockBot.popResults()).toEqual(["general\\.errors\\.restricted"]);
+    });
+
+    test("guests cannot make a message live", async () => {
+        const live = jest.spyOn(mockBot, "addLiveMessage");
+
+        await mockBot.processUpdate(createMockMessage("/status -live", TEST_USERS.guest));
+
+        expect(live).not.toHaveBeenCalled();
+        live.mockRestore();
+        mockBot.popResults();
+    });
+
+    // A fresh user per case, as the rate limiter drops quick repeat presses
+    test.each([
+        ["banned", 901, 0],
+        ["restricted", 902, 1],
+    ])("only users who are not banned pass verification: %s", async (role, userid, unlocks) => {
+        const user = { ...TEST_USERS.guest, userid, username: `verify${userid}`, roles: role };
+        usersRepository.addUser(userid, user.username, [role]);
+        const getChat = jest.spyOn(mockBot, "getChat").mockResolvedValue({ id: userid, type: "private" } as ChatFullInfo);
+        const unlock = jest.spyOn(mockBot, "unlockChatMember").mockResolvedValue(true);
+        const data = JSON.stringify({ vId: userid, params: "en" });
+        const update = createMockCallbackQuery("language", user);
+        update.callback_query!.data = data;
+        (update.callback_query!.message as Message).reply_markup = {
+            inline_keyboard: [[{ text: "Button", callback_data: data }]],
+        };
+
+        await mockBot.processUpdate(update);
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        expect(unlock.mock.calls.length > 0).toBe(unlocks === 1);
+        getChat.mockRestore();
+        unlock.mockRestore();
+        mockBot.popResults();
     });
 });

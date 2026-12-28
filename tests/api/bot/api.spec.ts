@@ -29,6 +29,14 @@ describe("Bot HTTP API /api router:", () => {
         await request(app).post("/api/close").set(bearer(memberToken)).send();
     });
 
+    test("the terminal token cannot open, close or enter the space", async () => {
+        for (const route of ["/api/open", "/api/close", "/api/in", "/api/out", "/api/setgoing"]) {
+            const response = await request(app).post(route).set(bearer(TERMINAL_TOKEN)).send({ isgoing: true });
+
+            expect(response.status).toBe(403);
+        }
+    });
+
     test("/usernames and /funds are only reachable by the hass/terminal special entities, not regular users", async () => {
         const memberToken = issueApiKey(TEST_USERS.admin);
 

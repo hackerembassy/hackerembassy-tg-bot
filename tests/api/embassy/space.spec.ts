@@ -4,6 +4,7 @@ import { alarm, displays } from "@services/embassy/hass";
 import DoorLock, { UnlockMethod } from "@services/embassy/door";
 import { signRequest } from "@services/embassy/signature";
 
+import { createSignedAuthMiddleware } from "@hackemapi/embassy/middleware";
 import spaceRouter from "@hackemapi/embassy/routers/space";
 
 import { appWith } from "../helpers";
@@ -21,7 +22,7 @@ jest.mock("@services/embassy/hass", () => ({
 }));
 
 describe("Embassy HTTP API /space router:", () => {
-    const app = appWith(spaceRouter, "/space");
+    const app = appWith(spaceRouter, "/space", [createSignedAuthMiddleware()]);
     const secret = "test-unlock-key-of-32-characters!";
 
     const signed = (path: string, body: object) =>
@@ -65,7 +66,7 @@ describe("Embassy HTTP API /space router:", () => {
 
     test("/unlock rejects everything when the service has an empty key", async () => {
         process.env["UNLOCKKEY"] = "";
-        const unconfigured = appWith(spaceRouter, "/space");
+        const unconfigured = appWith(spaceRouter, "/space", [createSignedAuthMiddleware()]);
         const header = signRequest("", { method: "POST", path: "/space/unlock", body: "{}" });
         const response = await request(unconfigured).post("/space/unlock").set("Authorization", header).send({});
         process.env["UNLOCKKEY"] = secret;
@@ -98,14 +99,16 @@ describe("Embassy HTTP API /space router:", () => {
         expect((await signed("/space/unlock", {})).status).toBe(200);
     });
 
-    test("/led-matrix requires a message but has no authentication of its own", async () => {
-        const missingMessage = await request(app).post("/space/led-matrix").send({});
+    test("/led-matrix requires a signature and a message", async () => {
+        const noAuth = await request(app).post("/space/led-matrix").send({ message: "hi" });
+        const missingMessage = await signed("/space/led-matrix", {});
 
         (displays.showOnMatrix as jest.Mock).mockImplementationOnce(async () => {});
-        const success = await request(app).post("/space/led-matrix").send({ message: "hi" });
+        const success = await signed("/space/led-matrix", { message: "hi" });
 
+        expect(noAuth.status).toBe(401);
         expect(missingMessage.status).toBe(400);
         expect(success.status).toBe(200);
-        expect(displays.showOnMatrix).toHaveBeenCalledWith("hi");
+        expect(displays.showOnMatrix).toHaveBeenCalledTimes(1);
     });
 });

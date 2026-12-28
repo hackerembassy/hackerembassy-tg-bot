@@ -436,7 +436,7 @@ export default class ServiceController implements BotController {
 
                 if (!newKey) return bot.sendMessageExt(msg.chat.id, t("service.token.exists"), msg);
 
-                return bot.sendMessageExt(msg.chat.id, t("service.token.set", { token: newKey }), msg);
+                return bot.sendMessageExt(msg.chat.id, t("service.token.set", { token: newKey }), msg, { noHistory: true });
             }
             case "remove": {
                 if (!userService.revokeApiKey(user)) return bot.sendMessageExt(msg.chat.id, t("service.token.missing"), msg);

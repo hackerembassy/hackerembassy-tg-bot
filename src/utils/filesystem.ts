@@ -6,6 +6,9 @@ import { file } from "tmp-promise";
 
 import logger from "@services/common/logger";
 
+import { generateRandomKey } from "./common";
+import { MINUTE } from "./date";
+
 export function lastModifiedFilePath(logfolderpath: string): string | undefined {
     const files = fs.readdirSync(logfolderpath);
 
@@ -77,6 +80,26 @@ export async function writeJsonFileAtomic(filePath: string, data: unknown): Prom
 
     await fs.promises.writeFile(tmpPath, JSON.stringify(data));
     await fs.promises.rename(tmpPath, filePath);
+}
+
+export type TemporaryFile = { data: Buffer; contentType: string };
+
+export const TEMPORARY_FILE_LIFETIME = 5 * MINUTE;
+
+// Kept in memory, available by an unguessable id for a short time
+const files = new Map<string, TemporaryFile>();
+
+export function addTemporaryFile(data: Buffer, contentType: string): string {
+    const id = generateRandomKey();
+
+    files.set(id, { data, contentType });
+    setTimeout(() => files.delete(id), TEMPORARY_FILE_LIFETIME).unref();
+
+    return id;
+}
+
+export function getTemporaryFile(id: string): Optional<TemporaryFile> {
+    return files.get(id);
 }
 
 export { rootDir as PROJECT_ROOT } from "./meta";

@@ -77,9 +77,18 @@ describe("Bot Embassy commands:", () => {
         expect(embassyService.shutdownDevice).not.toHaveBeenCalled();
     });
 
+    test.each(["/text", "/say", "/html", "/gif", "/donationsummary"])("%s is not available to guests", async command => {
+        await mockBot.processUpdate(createMockMessage(`${command} something`, TEST_USERS.guest));
+
+        expect(mockBot.popResults()).toEqual(["general\\.errors\\.restricted"]);
+        expect(embassyService.tts).not.toHaveBeenCalled();
+        expect(embassyService.ledMatrix).not.toHaveBeenCalled();
+        expect(embassyService.showScreen).not.toHaveBeenCalled();
+    });
+
     test("/text sets the LED matrix text or shows help", async () => {
-        await mockBot.processUpdate(createMockMessage("/text", TEST_USERS.guest));
-        await mockBot.processUpdate(createMockMessage("/text Hello space", TEST_USERS.guest));
+        await mockBot.processUpdate(createMockMessage("/text", TEST_USERS.accountant));
+        await mockBot.processUpdate(createMockMessage("/text Hello space", TEST_USERS.accountant));
 
         expect(mockBot.popResults()).toEqual(["embassy\\.text\\.help", "embassy\\.text\\.success"]);
     });
@@ -92,8 +101,8 @@ describe("Bot Embassy commands:", () => {
     });
 
     test("/say announces a message in space or shows help", async () => {
-        await mockBot.processUpdate(createMockMessage("/say", TEST_USERS.guest));
-        await mockBot.processUpdate(createMockMessage("/say Hello space", TEST_USERS.guest));
+        await mockBot.processUpdate(createMockMessage("/say", TEST_USERS.accountant));
+        await mockBot.processUpdate(createMockMessage("/say Hello space", TEST_USERS.accountant));
 
         expect(mockBot.popResults()).toEqual(["embassy\\.say\\.help", "embassy\\.say\\.success"]);
     });

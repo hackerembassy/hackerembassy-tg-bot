@@ -18,6 +18,8 @@ const gamingUser = process.env["GAMINGUSER"];
 const gamingPassword = process.env["GAMINGPASSWORD"];
 
 const router = Router();
+// Opened directly by people, so mounted without authentication
+export const publicDevicesRouter = Router();
 
 function linkMacPage(mac: string) {
     return `<html>\
@@ -82,7 +84,7 @@ router.get("/inside", async (req, res, next) => {
     }
 });
 
-router.get("/linkmac", async (req, res, next) => {
+publicDevicesRouter.get("/linkmac", async (req, res, next) => {
     try {
         const ip = req.ip;
 

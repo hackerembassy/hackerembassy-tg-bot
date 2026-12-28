@@ -2,7 +2,7 @@ import config from "config";
 import { Message } from "node-telegram-bot-api";
 import fetch from "node-fetch";
 
-import { BotConfig, EmbassyApiConfig, NeuralConfig } from "@config";
+import { BotApiConfig, BotConfig, EmbassyApiConfig, NeuralConfig } from "@config";
 import broadcast, { BroadcastEvents } from "@services/common/broadcast";
 import embassyService from "@services/embassy/embassy";
 import { fundsService } from "@services/domain/funds";
@@ -15,6 +15,7 @@ import { openAI } from "@services/neural/openai";
 
 import { sleep } from "@utils/common";
 import { getFilename } from "@utils/meta";
+import { addTemporaryFile } from "@utils/filesystem";
 
 import { fullScreenImagePage } from "@utils/html";
 import {
@@ -41,6 +42,7 @@ import { effectiveName, extractPhotoId, OptionalParam } from "../core/helpers";
 
 const embassyApiConfig = config.get<EmbassyApiConfig>("embassy-api");
 const botConfig = config.get<BotConfig>("bot");
+const apiConfig = config.get<BotApiConfig>("api");
 const neuralConfig = config.get<NeuralConfig>("neural");
 
 enum DeviceOperation {
@@ -422,6 +424,7 @@ export default class EmbassyController implements BotController {
 
     @Route(["sayinspace", "say", "announce"], OptionalParam(/(.*)/ims), match => [match[1]])
     @FeatureFlag("embassy")
+    @UserRoles(TrustedMembers)
     static async sayinspaceHandler(bot: HackerEmbassyBot, msg: Message, text: string) {
         void bot.sendChatAction(msg.chat.id, "upload_voice", msg);
 
@@ -439,6 +442,7 @@ export default class EmbassyController implements BotController {
 
     @Route(["textinspace", "text"], OptionalParam(/(.*)/ims), match => [match[1]])
     @FeatureFlag("embassy")
+    @UserRoles(TrustedMembers)
     static async textinspaceHandler(bot: HackerEmbassyBot, msg: Message, text?: string) {
         void bot.sendChatAction(msg.chat.id, "typing", msg);
 
@@ -456,6 +460,7 @@ export default class EmbassyController implements BotController {
 
     @Route(["gifinspace", "gif"], OptionalParam(/(.*)/ims), match => [match[1]])
     @FeatureFlag("embassy")
+    @UserRoles(Members)
     static gifinspaceHandler(bot: HackerEmbassyBot, msg: Message, gifUrl?: string) {
         if (!gifUrl || gifUrl.length === 0) return bot.sendMessageExt(msg.chat.id, t("embassy.gif.help"), msg);
 
@@ -466,6 +471,7 @@ export default class EmbassyController implements BotController {
 
     @Route(["htmlinspace", "html"], OptionalParam(/(.*)/ims), match => [match[1]])
     @FeatureFlag("embassy")
+    @UserRoles(Members)
     static async htmlinspaceHandler(bot: HackerEmbassyBot, msg: Message, html?: string) {
         void bot.sendChatAction(msg.chat.id, "typing", msg);
 
@@ -492,6 +498,7 @@ export default class EmbassyController implements BotController {
 
     @Route(["donationsummary", "textdonations"], OptionalParam(/(.*)/), match => [match[1]])
     @FeatureFlag("embassy")
+    @UserRoles(TrustedMembers)
     static async sendDonationsSummaryHandler(bot: HackerEmbassyBot, msg: Message, fund?: string) {
         try {
             const selectedFund = fundsService.resolveCostsFund(fund);
@@ -552,9 +559,16 @@ export default class EmbassyController implements BotController {
 
         if (!context.isPrivate() || !voiceFileId || !isTrustedOrMember) return;
 
-        const link = await bot.getFileLink(voiceFileId);
+        try {
+            const voice = Buffer.from(await bot.fetchFileAsBase64(voiceFileId), "base64");
+            const fileId = addTemporaryFile(voice, "audio/ogg");
 
-        return EmbassyController.playinspaceHandler(bot, msg, link);
+            return await EmbassyController.playinspaceHandler(bot, msg, `${apiConfig.publicUrl}/temp/${fileId}`);
+        } catch (error) {
+            logger.error(`Failed to play a voice message: ${(error as Error).message}`);
+
+            return bot.sendMessageExt(msg.chat.id, t("embassy.play.fail"), msg);
+        }
     }
 
     @Route(["playinspace", "play"], /(.*)/ims, match => [match[1]])

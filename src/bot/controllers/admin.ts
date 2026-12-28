@@ -62,6 +62,9 @@ export default class AdminController implements BotController {
                 }
             }
 
+            if (!inline_keyboard.flat().every(button => bot.isAllowedButton(button)))
+                throw new Error("Button command is not allowed");
+
             const messageText = textLines.join("\n");
 
             return photoId
@@ -380,8 +383,12 @@ export default class AdminController implements BotController {
 
             if (!chatId || Number.isNaN(chatId)) return bot.sendMessageExt(msg.chat.id, t("admin.copy.nochat"), msg);
 
+            const inline_keyboard = msg.reply_to_message.reply_markup?.inline_keyboard
+                .map(row => row.filter(button => bot.isAllowedButton(button)))
+                .filter(row => row.length > 0);
+
             await bot.copyMessage(chatId, msg.chat.id, msg.reply_to_message.message_id, {
-                reply_markup: msg.reply_to_message.reply_markup,
+                reply_markup: inline_keyboard && { inline_keyboard },
                 caption: msg.reply_to_message.caption,
             });
 

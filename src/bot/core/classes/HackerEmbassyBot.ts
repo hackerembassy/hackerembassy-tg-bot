@@ -21,6 +21,7 @@ import {
     EditMessageReplyMarkupResult,
     EditMessageTextParams,
     EditMessageTextResult,
+    InlineKeyboardButton,
     InlineKeyboardMarkup,
     InputMediaPhoto,
     Message,
@@ -39,7 +40,7 @@ import { UserRole } from "@data/types";
 import logger from "@services/common/logger";
 import { hasRole, isBanned, userService } from "@services/domain/user";
 
-import { chunkSubstr } from "@utils/text";
+import { chunkSubstr, safeJsonParse } from "@utils/text";
 import { hashMD5 } from "@utils/common";
 import { readFileAsBase64 } from "@utils/filesystem";
 import { DeltaStream } from "@services/neural/openwebui";
@@ -95,7 +96,7 @@ import {
 import { ButtonFlags, InlineButton, InlineButtonResult, resolveKeyboard } from "../inlineButtons";
 import ChatBridge from "./ChatBridge";
 import { NonTopicChats, PublicChats } from "../decorators";
-import CommandRouter, { AddAliasResult } from "./CommandRouter";
+import CommandRouter, { AddAliasResult, ResolvedRoute } from "./CommandRouter";
 import MessageStreamer, { MessageStreamOptions } from "./MessageStreamer";
 
 const botConfig = config.get<BotConfig>("bot");
@@ -107,6 +108,58 @@ export function isFileIdRejection(error: unknown): boolean {
 
 // Telegram file_ids are base64url; local paths and URLs always contain "." "/" or ":"
 const TELEGRAM_FILE_ID_REGEX = /^[\w-]{20,}$/;
+
+// Not available through deeplinks and custom buttons, along with admin and accountant commands. One alias per command is enough
+const NO_DEEPLINK_COMMANDS = [
+    "ban",
+    "clear",
+    "close",
+    "combine",
+    "copy",
+    "custom",
+    "deletetopic",
+    "die",
+    "evict",
+    "gaming",
+    "inforce",
+    "notify",
+    "open",
+    "outforce",
+    "unlock",
+];
+
+// Allowed through deeplinks only without arguments
+const NO_ARGS_FROM_DEEPLINK = ["costs", "token"];
+
+// The only commands custom buttons can pass params to, as params skip the usual argument checks
+const PARAMS_ALLOWED_FROM_BUTTONS = [
+    "acaddtemp",
+    "acmode",
+    "acoff",
+    "acon",
+    "autoinside",
+    "conditioner",
+    "donatecrypto",
+    "preheat",
+    "printerstatus",
+    "status",
+    "webcam",
+    "wiki",
+];
+
+// "/start cmd__a__b" becomes "/cmd a b", message modifiers like -forward are not accepted
+function parseDeeplink(text?: string): Optional<string> {
+    const match = /^\/start(?:@(\w+))? (.*)/.exec(text ?? "");
+
+    if (!match) return undefined;
+
+    const [, botName, rawPayload] = match;
+    const payload = rawPayload.replaceAll("__", " ");
+
+    if (!payload || (botName && botName !== botConfig.name)) return undefined;
+
+    return /\s-/.test(` ${payload}`) ? "/start" : `/${payload}`;
+}
 
 const WelcomeMessageMap: {
     [x: number]: string | undefined;
@@ -507,7 +560,8 @@ export default class HackerEmbassyBot extends TelegramBot {
         msg: Nullable<Message>,
         options: SendMessageOptions = {}
     ): Promise<Nullable<Message>> {
-        const { text: preparedText, options: preparedOptions } = this.applyMarkdown(text, options);
+        const { noHistory, ...sendOptions } = options;
+        const { text: preparedText, options: preparedOptions } = this.applyMarkdown(text, sendOptions);
 
         const context = msg && this.context(msg);
         const mode = context?.mode;
@@ -523,7 +577,7 @@ export default class HackerEmbassyBot extends TelegramBot {
                 this.tryPinChatMessage(message, context.user);
             }
 
-            this.botMessageHistory.push(chatId, { messageId: message.message_id, text });
+            this.botMessageHistory.push(chatId, { messageId: message.message_id, text: noHistory ? "[hidden]" : text });
 
             return message;
         }
@@ -623,6 +677,40 @@ export default class HackerEmbassyBot extends TelegramBot {
         return this.askContinuationHandler(this, message, parentEntry) ?? commandText;
     }
 
+    private isSameCommand(route: BotRoute, names: string[]): boolean {
+        return names.some(name => this.commandRouter.getRoute(name)?.handler === route.handler);
+    }
+
+    // Whether a command can be prepared by one person and run by another
+    private isAllowedForOthers(route: Optional<BotRoute>): route is BotRoute {
+        if (!route) return false;
+        if (route.userRoles.some(role => role === "admin" || role === "accountant")) return false;
+
+        return !this.isSameCommand(route, NO_DEEPLINK_COMMANDS);
+    }
+
+    private isAllowedFromDeeplink({ route, text }: ResolvedRoute): boolean {
+        const hasArgs = text.trim().includes(" ");
+
+        return this.isAllowedForOthers(route) && !(hasArgs && this.isSameCommand(route, NO_ARGS_FROM_DEEPLINK));
+    }
+
+    // For buttons made from user input
+    isAllowedButton({ callback_data }: InlineKeyboardButton): boolean {
+        if (callback_data === undefined) return true;
+
+        const data = safeJsonParse<CallbackData>(callback_data);
+
+        if (!data?.cmd || data.vId !== undefined) return false;
+
+        const route = this.commandRouter.getRoute(data.cmd);
+
+        return (
+            this.isAllowedForOthers(route) &&
+            (data.params === undefined || this.isSameCommand(route, PARAMS_ALLOWED_FROM_BUTTONS))
+        );
+    }
+
     async routeMessage(message: Message) {
         try {
             // Skip old updates
@@ -650,8 +738,8 @@ export default class HackerEmbassyBot extends TelegramBot {
             }
 
             // Get command from message text or a deeplink
-            const deeplink = message.text?.match(/\/start (.*)/)?.[1].replaceAll("__", " ");
-            const rawCommandText = deeplink ? `/${deeplink}` : ((message.text ?? message.caption) as string);
+            const deeplink = parseDeeplink(message.text);
+            const rawCommandText = deeplink ?? (message.text ?? message.caption)!;
             const commandText = botConfig.features.askContinuation
                 ? this.resolveContinuationText(message, rawCommandText)
                 : rawCommandText;
@@ -680,7 +768,9 @@ export default class HackerEmbassyBot extends TelegramBot {
                 return;
             }
 
-            const { route, text, commandWithCase, command } = this.commandRouter.resolveRoute(commandText);
+            let resolved = this.commandRouter.resolveRoute(commandText);
+            if (deeplink && !this.isAllowedFromDeeplink(resolved)) resolved = this.commandRouter.resolveRoute("/start");
+            const { route, text, commandWithCase, command } = resolved;
 
             // Prepare context
             if (!message.from) throw new Error("Message missing the sender, aborting...");
@@ -726,8 +816,9 @@ export default class HackerEmbassyBot extends TelegramBot {
             if (impersonatedUser) textToMatch = textToMatch.slice(0, textToMatch.indexOf(IMPERSONATION_MARKER)).trimEnd();
 
             for (const key of Object.keys(messageContext.mode)) {
-                if (textToMatch.includes(`-${key}`)) messageContext.mode[key as keyof BotMessageContextMode] = true;
-                textToMatch = textToMatch.replace(` -${key}`, "");
+                const modifier = new RegExp(String.raw`\s-${key}(?=\s|$)`);
+                if (modifier.test(textToMatch)) messageContext.mode[key as keyof BotMessageContextMode] = true;
+                textToMatch = textToMatch.replace(modifier, "");
             }
 
             messageContext.mode.secret = this.isSecretModeAllowed(message, messageContext);
@@ -761,6 +852,11 @@ export default class HackerEmbassyBot extends TelegramBot {
     }
 
     async callbackHandler(callbackQuery: CallbackQuery, msg: Message) {
+        const isOwnButton = msg.reply_markup?.inline_keyboard.some(row =>
+            row.some(button => button.callback_data === callbackQuery.data)
+        );
+        if (!isOwnButton) throw new Error(`Unknown callback data from ${callbackQuery.from.id}: ${callbackQuery.data}`);
+
         // Parse callback data
         msg.from = callbackQuery.from;
         const data = callbackQuery.data ? (JSON.parse(callbackQuery.data) as CallbackData) : undefined;
@@ -784,6 +880,7 @@ export default class HackerEmbassyBot extends TelegramBot {
 
         // Check restritions
         if (isBanned(user) || !this.canUserCallCommand(user, data.cmd)) return;
+        if (!hasRole(user, "admin") && !this.canCallCommandInChat(msg.chat.id, data.cmd)) return;
 
         // Get route handler
         const handler = this.commandRouter.getRoute(data.cmd)?.handler;

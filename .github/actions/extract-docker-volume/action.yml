@@ -43,12 +43,14 @@ runs:
           run: |
               ssh -T prod '
                 set -xe
+                umask 077
                 docker_volume=${{ inputs.docker_volume }}
                 proxy=$(docker run --detach --rm -v $docker_volume:/v  busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5  sleep 900)
                 tmp=$(mktemp --directory)
+                trap "rm -rf $tmp" EXIT
                 docker cp  $proxy:/v  $tmp/$docker_volume
                 docker rm --force $proxy
-                rm -f "~/$docker_volume.tar"
+                rm -f ~/$docker_volume.tar
                 tar -cf ~/$docker_volume.tar  -C $tmp  $docker_volume
                 rm -r "$tmp"
               '
@@ -65,7 +67,12 @@ runs:
                   --output ./${{ inputs.docker_volume }}.tar.gpg \
                   ./${{ inputs.docker_volume }}.tar
               shred -u ./${{ inputs.docker_volume }}.tar
+        - name: Remove the unencrypted copy from the server
+          if: always()
+          shell: bash
+          run: ssh -T prod 'rm -f ~/${{ inputs.docker_volume }}.tar'
         - name: Destroy server's SSH key
+          if: always()
           uses: ./.github/actions/ssh-keys
           with:
               action: destroy

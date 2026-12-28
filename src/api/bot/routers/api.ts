@@ -122,8 +122,8 @@ apiRouter.post("/setgoing", allowTrustedMembers, (req, res) => {
         userService.setGoingState(req.user as User, body.isgoing, body.message);
 
         res.json({ message: "Success" });
-    } catch (error) {
-        res.status(500).send({ error });
+    } catch {
+        res.status(500).send({ error: "Server error" });
     }
 });
 
@@ -323,7 +323,7 @@ apiRouter.post("/funds/:id/donations", allowSpecialEntities, async (req, res) =>
     } catch (error) {
         logger.error(`Failed to add donation: ${(error as Error).message}`);
 
-        res.status(500).send({ error });
+        res.status(500).send({ error: "Server error" });
     }
 });
 

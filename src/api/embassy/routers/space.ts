@@ -8,6 +8,7 @@ import { createRateLimitMiddleware, createSignedAuthMiddleware } from "../middle
 
 const router = Router();
 
+// Checked again here, on top of the app wide auth. A separate instance, so it doesn't count as a replay
 const signedAuthRequired = createSignedAuthMiddleware();
 // Applied after auth, so unsigned requests can't use up the limit
 const unlockRateLimit = createRateLimitMiddleware(10, 60_000);

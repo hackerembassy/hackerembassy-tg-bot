@@ -139,6 +139,8 @@ export type SendAnimationOptions = Omit<SendAnimationParams, "chat_id" | "animat
 export type SendMessageOptions = Omit<SendMessageParams, "chat_id" | "text"> & {
     // Used to resolve relative links/images when parse_mode is "GFM" (see core/converters.ts)
     baseUrl?: string;
+    // Keeps the message id in history, but not the text
+    noHistory?: boolean;
 };
 
 export type SendMediaGroupOptions = Omit<SendMediaGroupParams, "chat_id" | "media">;

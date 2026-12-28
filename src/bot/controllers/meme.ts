@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import config from "config";
 
 import { Message } from "node-telegram-bot-api";
@@ -22,6 +24,12 @@ const ZHABKAS_PATH = "./resources/images/toads";
 const ITS_WEDNESDAY_YEAAAH = ["𓆏", "𓆏", "𓆏"].length;
 const NOT_WEDNESDAY_SAD_IMAGE = "./resources/images/memes/notwednesday.jpg";
 
+const IMAGES_ROOT = path.resolve("./resources/images") + path.sep;
+
+function assertImagePath(imagePath: string) {
+    if (!path.resolve(imagePath).startsWith(IMAGES_ROOT)) throw new Error(`Not an image resource: ${imagePath}`);
+}
+
 export default class MemeController implements BotController {
     static readonly 𓆏 = (𓈝: 𓇍, 𓎶: 𓇝) => (𓁺() === 𓀥 ? 𓉢(𓈝, 𓎶, 𓇠) : 𓉡(𓈝, 𓎶, 𓃾));
 
@@ -40,9 +48,11 @@ export default class MemeController implements BotController {
     @Route(["randomcat", "cat"], null, () => ["./resources/images/cats"])
     @Route(["randomcock", "cock"], null, () => ["./resources/images/roosters"])
     @Route(["respect", "f"], null, () => ["./resources/images/respect"])
-    static async randomImagePathHandler(bot: HackerEmbassyBot, msg: Message, path: string) {
+    static async randomImagePathHandler(bot: HackerEmbassyBot, msg: Message, folder: string) {
+        assertImagePath(folder);
+
         const isTimeForZhabka = getToday().getDay() === ITS_WEDNESDAY_YEAAAH && Math.random() < ZHABKA_CHANCE;
-        const buffer = isTimeForZhabka ? await getRandomImageFromFolder(ZHABKAS_PATH) : await getRandomImageFromFolder(path);
+        const buffer = isTimeForZhabka ? await getRandomImageFromFolder(ZHABKAS_PATH) : await getRandomImageFromFolder(folder);
 
         if (!buffer) {
             await bot.sendMessageExt(msg.chat.id, t("status.general.errors.generic"), msg);
@@ -53,8 +63,10 @@ export default class MemeController implements BotController {
     }
 
     @Route(["syrniki", "pidarasi", "pidorasi"], null, () => ["./resources/images/memes/syrniki.jpeg"])
-    static async imageHandler(bot: HackerEmbassyBot, msg: Message, path: string) {
-        const buffer = await getImageFromPath(path);
+    static async imageHandler(bot: HackerEmbassyBot, msg: Message, imagePath: string) {
+        assertImagePath(imagePath);
+
+        const buffer = await getImageFromPath(imagePath);
 
         if (!buffer) {
             await bot.sendMessageExt(msg.chat.id, t("status.general.errors.generic"), msg);

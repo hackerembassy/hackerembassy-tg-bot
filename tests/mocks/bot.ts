@@ -182,6 +182,7 @@ export function createMockCallbackQuery(
                 message_id: messageId,
                 chat: { id: chatId, type: "private" },
                 date: Date.now() / 1000,
+                reply_markup: { inline_keyboard: [[{ text: cmd, callback_data: JSON.stringify(data) }]] },
                 from: {
                     id: fromUser.userid,
                     is_bot: false,

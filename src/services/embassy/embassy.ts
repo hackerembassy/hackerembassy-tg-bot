@@ -63,6 +63,15 @@ type PrometheusResponse = {
     };
 };
 
+// Device, printer and camera names
+const SAFE_PATH_SEGMENT = /^\w[\w-]*(\.[\w-]+)*$/;
+
+function pathSegment(name: string): string {
+    if (!SAFE_PATH_SEGMENT.test(name)) throw new Error(`Invalid name in embassy request: ${name}`);
+
+    return name;
+}
+
 class EmbassyService {
     // Cached, never reject: failures resolve to null/offline so they're cached too and an outage doesn't cause a request storm
     readonly getSpaceClimateCached = memoize(
@@ -132,7 +141,7 @@ class EmbassyService {
         return images;
     }
     async getPrinterStatus(printername: string) {
-        const response = await this.requestToEmbassy(`/printers/${printername}`);
+        const response = await this.requestToEmbassy(`/printers/${pathSegment(printername)}`);
 
         return response.json() as Promise<PrinterStatusResult>;
     }
@@ -159,13 +168,13 @@ class EmbassyService {
     }
 
     async getConditionerStatus(name: string) {
-        const response = await this.requestToEmbassy(`/climate/conditioners/${name}/${ConditionerActions.STATE}`);
+        const response = await this.requestToEmbassy(`/climate/conditioners/${pathSegment(name)}/${ConditionerActions.STATE}`);
 
         return response.json() as Promise<ConditionerStatus>;
     }
 
     async pingDevice(deviceName: string) {
-        const response = await this.requestToEmbassy(`/devices/${deviceName}/ping`, "POST");
+        const response = await this.requestToEmbassy(`/devices/${pathSegment(deviceName)}/ping`, "POST");
 
         if (!response.ok) throw new Error("Failed to ping device, status: " + response.status);
 
@@ -177,7 +186,7 @@ class EmbassyService {
     }
 
     shutdownDevice(deviceName: string) {
-        return this.requestToEmbassy(`/devices/${deviceName}/shutdown`, "POST").then(successOrThrow);
+        return this.requestToEmbassy(`/devices/${pathSegment(deviceName)}/shutdown`, "POST").then(successOrThrow);
     }
 
     ledMatrix(message: string) {
@@ -197,11 +206,11 @@ class EmbassyService {
     }
 
     wakeDevice(deviceName: string) {
-        return this.requestToEmbassy(`/devices/${deviceName}/wake`, "POST").then(successOrThrow);
+        return this.requestToEmbassy(`/devices/${pathSegment(deviceName)}/wake`, "POST").then(successOrThrow);
     }
 
     controlConditioner(name: AvailableConditioner, action: ConditionerActions, body: unknown) {
-        return this.requestToEmbassy(`/climate/conditioners/${name}/${action}`, "POST", body).then(successOrThrow);
+        return this.requestToEmbassy(`/climate/conditioners/${pathSegment(name)}/${action}`, "POST", body).then(successOrThrow);
     }
 
     tts(text: string) {
@@ -213,7 +222,7 @@ class EmbassyService {
     }
 
     async getWebcamImage(camName: string) {
-        const response = await (await this.requestToEmbassy(`/cameras/${camName}`)).arrayBuffer();
+        const response = await (await this.requestToEmbassy(`/cameras/${pathSegment(camName)}`)).arrayBuffer();
 
         return Buffer.from(response);
     }

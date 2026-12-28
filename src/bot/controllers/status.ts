@@ -222,9 +222,9 @@ export default class StatusController implements BotController {
         const bottomControls: InlineKeyboardButton[] = short
             ? [InlineButton(t("status.buttons.refresh"), "status", { flags: ButtonFlags.Editing, params: short })]
             : [
-                InlineButton(t("status.buttons.refresh"), "status", { flags: ButtonFlags.Editing, params: short }),
-                InlineButton(t("general.buttons.menu"), "startpanel", { flags: ButtonFlags.Editing, deeplink: "public" }),
-            ];
+                  InlineButton(t("status.buttons.refresh"), "status", { flags: ButtonFlags.Editing, params: short }),
+                  InlineButton(t("general.buttons.menu"), "startpanel", { flags: ButtonFlags.Editing, deeplink: "public" }),
+              ];
 
         return [checkInControls, goingControls, bottomControls].filter(group => group.length > 0);
     }
@@ -487,6 +487,8 @@ export default class StatusController implements BotController {
         const target = identifier ? userService.getUser(identifier) : sender;
 
         if (!target) return bot.sendMessageExt(msg.chat.id, t("general.errors.nouser"), msg);
+        if (target.userid !== sender.userid && !hasRole(sender, "admin", "member", "trusted"))
+            return bot.sendRestrictedMessage(msg);
 
         const previousState = userService.getUserState(target);
         const alreadyIn = ghost
@@ -525,18 +527,18 @@ export default class StatusController implements BotController {
 
         const inline_keyboard = gotIn
             ? [
-                [
-                    InlineButton(t("status.buttons.inandin"), "in", { display: "groups" }),
-                    InlineButton(t("status.buttons.inandout"), "out", { display: "groups" }),
-                ],
-                [InlineButton(t("status.buttons.whoinside"), "status", { deeplink: "public" })],
-            ]
+                  [
+                      InlineButton(t("status.buttons.inandin"), "in", { display: "groups" }),
+                      InlineButton(t("status.buttons.inandout"), "out", { display: "groups" }),
+                  ],
+                  [InlineButton(t("status.buttons.whoinside"), "status", { deeplink: "public" })],
+              ]
             : [
-                [
-                    InlineButton(t("status.buttons.repeat"), "in"),
-                    InlineButton(t("status.buttons.open"), "open", { style: "danger" }),
-                ],
-            ];
+                  [
+                      InlineButton(t("status.buttons.repeat"), "in"),
+                      InlineButton(t("status.buttons.open"), "open", { style: "danger" }),
+                  ],
+              ];
 
         return bot.sendMessageExt(msg.chat.id, message, msg, {
             reply_markup: {
@@ -563,6 +565,8 @@ export default class StatusController implements BotController {
         const target = identifier ? userService.getUser(identifier) : sender;
 
         if (!target) return bot.sendMessageExt(msg.chat.id, t("general.errors.nouser"), msg);
+        if (target.userid !== sender.userid && !hasRole(sender, "admin", "member", "trusted"))
+            return bot.sendRestrictedMessage(msg);
 
         const previousState = userService.getUserState(target);
         const alreadyOut = previousState === undefined || previousState.status === UserStateType.Outside;
@@ -596,18 +600,18 @@ export default class StatusController implements BotController {
 
         const inline_keyboard = gotOut
             ? [
-                [
-                    InlineButton(t("status.buttons.outandout"), "out", { display: "groups" }),
-                    InlineButton(t("status.buttons.outandin"), "in", { display: "groups" }),
-                ],
-                [InlineButton(t("status.buttons.whoinside"), "status", { deeplink: "public" })],
-            ]
+                  [
+                      InlineButton(t("status.buttons.outandout"), "out", { display: "groups" }),
+                      InlineButton(t("status.buttons.outandin"), "in", { display: "groups" }),
+                  ],
+                  [InlineButton(t("status.buttons.whoinside"), "status", { deeplink: "public" })],
+              ]
             : [
-                [
-                    InlineButton(t("status.buttons.repeat"), "out"),
-                    InlineButton(t("status.buttons.open"), "open", { style: "danger" }),
-                ],
-            ];
+                  [
+                      InlineButton(t("status.buttons.repeat"), "out"),
+                      InlineButton(t("status.buttons.open"), "open", { style: "danger" }),
+                  ],
+              ];
 
         const sentMessage = await bot.sendMessageExt(msg.chat.id, message, msg, {
             reply_markup: {
@@ -769,12 +773,12 @@ export default class StatusController implements BotController {
             for (const user of usersToUpdateSet.values()) {
                 const success = checkInside
                     ? userService.letIn(
-                        user,
-                        UserStateChangeType.Auto,
-                        new Date(),
-                        undefined,
-                        user.autoinside === AutoInsideMode.Ghost
-                    )
+                          user,
+                          UserStateChangeType.Auto,
+                          new Date(),
+                          undefined,
+                          user.autoinside === AutoInsideMode.Ghost
+                      )
                     : userService.letOut(user, UserStateChangeType.Auto);
 
                 if (success) {

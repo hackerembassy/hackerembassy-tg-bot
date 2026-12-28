@@ -76,6 +76,19 @@ describe("Bot HTTP API /api router:", () => {
         expect(status.status).toBe(200);
     });
 
+    test("/inside returns the expected fields", async () => {
+        const memberToken = issueApiKey(TEST_USERS.accountant);
+        await request(app).post("/api/in").set(bearer(memberToken)).send();
+
+        const response = await request(app).get("/api/inside");
+        const [entry] = response.body as { user: object }[];
+
+        expect(Object.keys(entry).sort()).toEqual(["date", "status", "type", "until", "user"]);
+        expect(Object.keys(entry.user).sort()).toEqual(["emoji", "first_name", "roles", "username"]);
+
+        await request(app).post("/api/out").set(bearer(memberToken)).send();
+    });
+
     test("/funds/:id/donations records a real donation for a valid fund and rejects malformed input", async () => {
         const terminalAuth = bearer(TERMINAL_TOKEN);
         fundsRepository.addFund({

@@ -84,7 +84,13 @@ apiRouter.get("/status", (req, res) => {
 });
 
 apiRouter.get("/inside", (req, res) => {
-    const inside = userService.getPeopleInside(isFromMemberOrHass(req));
+    const inside = userService.getPeopleInside(isFromMemberOrHass(req)).map(({ date, until, status, type, user }) => ({
+        date,
+        until,
+        status,
+        type,
+        user: { username: user.username, first_name: user.first_name, roles: user.roles, emoji: user.emoji },
+    }));
     res.json(inside);
 });
 

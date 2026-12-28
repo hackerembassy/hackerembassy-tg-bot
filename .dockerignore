@@ -4,6 +4,9 @@ README.md
 *.jpg
 deploy
 config
+coverage
+db
+dist
 node_modules
 sec
 log

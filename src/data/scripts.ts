@@ -6,6 +6,8 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import Database from "better-sqlite3";
 
+import { rootDir } from "@utils/meta";
+
 import * as schema from "./schema";
 import * as relations from "./relations";
 import { SEED_SERVICE_USERS } from "./seed";
@@ -31,7 +33,7 @@ export function getOrCreateDb(location: string, shouldInit = process.env.NODE_EN
         const drizzleDb = drizzle(db, { schema: { ...schema, ...relations } });
 
         if (isNewDatabase) {
-            migrate(drizzleDb, { migrationsFolder: path.join(process.cwd(), "src/data/migrations") });
+            migrate(drizzleDb, { migrationsFolder: path.join(rootDir, "src/data/migrations") });
             void seedUsers(SEED_SERVICE_USERS);
         }
 

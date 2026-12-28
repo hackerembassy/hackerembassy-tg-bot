@@ -107,19 +107,6 @@ export async function arp(ip: string): Promise<string> {
     return mac;
 }
 
-export function runSSHCommand(host: string, port: number, username: string, key: string, command: string) {
-    const ssh = new NodeSSH();
-
-    return ssh
-        .connect({
-            host,
-            username,
-            port,
-            privateKeyPath: key,
-        })
-        .then(() => ssh.exec(command, [""]).finally(() => ssh.dispose()));
-}
-
 export function isValidMAC(macAddresses: string): boolean {
     return /^([0-9a-fA-F]{2}[:-]){5}([0-9a-fA-F]{2})$/.test(macAddresses);
 }

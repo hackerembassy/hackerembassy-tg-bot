@@ -29,6 +29,7 @@ runs:
               user: ${{ inputs.ssh_user }}
               identity: ${{ inputs.ssh_identity }}
               key: ${{ inputs.ssh_key }}
+        # Dependabot can't see images inside run scripts, bump tag and digest by hand
         - name: Deploy
           shell: bash
           run: |
@@ -36,7 +37,7 @@ runs:
                 docker run --rm \
                   -v /var/run/docker.sock:/var/run/docker.sock \
                   -v /home/ansible/.docker/config.json:/config.json \
-                  nickfedor/watchtower:1.21.2 \
+                  nickfedor/watchtower:1.21.2@sha256:3b8d2e3f0f6ff9295a5d634e4fdb7062e5e6602f71d89baa15cd4d39d22b5743 \
                   --run-once \
                   hackem-bot
               '

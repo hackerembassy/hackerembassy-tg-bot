@@ -44,7 +44,7 @@ runs:
               ssh -T prod '
                 set -xe
                 docker_volume=${{ inputs.docker_volume }}
-                proxy=$(docker run --detach --rm -v $docker_volume:/v  busybox  sleep 900)
+                proxy=$(docker run --detach --rm -v $docker_volume:/v  busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5  sleep 900)
                 tmp=$(mktemp --directory)
                 docker cp  $proxy:/v  $tmp/$docker_volume
                 docker rm --force $proxy

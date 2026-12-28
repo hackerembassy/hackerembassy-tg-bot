@@ -204,13 +204,16 @@ describe("Bot Funds commands:", () => {
         afterEach(() => jest.restoreAllMocks());
 
         const donutKeys = () => Object.keys(mockBot.botState.fileIdCache.toJSON()).filter(key => key.startsWith("donut:"));
+        // the file_id is cached only after the edit resolves, so this marks the end of the background swap
+        const waitForCachedDonut = (fileId: string) =>
+            waitFor(() => Object.values(mockBot.botState.fileIdCache.toJSON()).includes(fileId));
 
         test("sends the fund as a photo caption, swaps the loader for a rendered donut, then reuses it", async () => {
             await addFundWithDonation(mockBot, "Donut_Fund");
             sendPhotoSpy.mockClear();
 
             await mockBot.processUpdate(createMockMessage("/fund Donut_Fund"));
-            await waitFor(() => editMediaSpy.mock.calls.length === 1);
+            await waitForCachedDonut("donut-file-1");
 
             expect(mockBot.popResults()).toEqual([
                 "🟠 `Donut\\_Fund` \\- funds\\.fund\\.collected 100 funds\\.fund\\.from 500 USD\n      [guest](t\\.me/guest) \\- 100 USD",
@@ -239,7 +242,7 @@ describe("Bot Funds commands:", () => {
             sendPhotoSpy.mockClear();
 
             await mockBot.processUpdate(createMockMessage("/fund Static_Fund -static"));
-            await waitFor(() => editMediaSpy.mock.calls.length === 1);
+            await waitForCachedDonut("donut-file-1");
 
             expect(sendPhotoSpy.mock.calls[0][2].reply_markup).toBeUndefined();
             expect(editMediaSpy.mock.calls[0][1]?.reply_markup).toEqual({ inline_keyboard: [] });
@@ -249,13 +252,13 @@ describe("Bot Funds commands:", () => {
             await addFundWithDonation(mockBot, "Changing_Fund");
 
             await mockBot.processUpdate(createMockMessage("/fund Changing_Fund"));
-            await waitFor(() => editMediaSpy.mock.calls.length === 1);
+            await waitForCachedDonut("donut-file-1");
 
             await mockBot.processUpdate(
                 createMockMessage(`/adddonation 50 USD from @${TEST_USERS.admin.username} to Changing_Fund`, TEST_USERS.admin)
             );
             await mockBot.processUpdate(createMockMessage("/fund Changing_Fund"));
-            await waitFor(() => editMediaSpy.mock.calls.length === 2);
+            await waitForCachedDonut("donut-file-2");
 
             expect(renderSpy).toHaveBeenCalledTimes(2);
             expect(donutKeys()).toHaveLength(1);
@@ -276,12 +279,12 @@ describe("Bot Funds commands:", () => {
         test("forgets a rejected cached donut and renders it again", async () => {
             await addFundWithDonation(mockBot, "Stale_Fund");
             await mockBot.processUpdate(createMockMessage("/fund Stale_Fund"));
-            await waitFor(() => editMediaSpy.mock.calls.length === 1);
+            await waitForCachedDonut("donut-file-1");
 
             sendPhotoSpy.mockImplementationOnce(() => Promise.reject(new Error("Bad Request: wrong file identifier")));
 
             await mockBot.processUpdate(createMockMessage("/fund Stale_Fund"));
-            await waitFor(() => editMediaSpy.mock.calls.length === 2);
+            await waitForCachedDonut("donut-file-2");
 
             expect(renderSpy).toHaveBeenCalledTimes(2);
             expect(donutKeys()).toEqual([expect.stringContaining("donut:")]);

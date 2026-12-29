@@ -28,7 +28,7 @@
         "test": "jest",
         "test:ci": "jest --collectCoverage",
         "swagger": "tsx ./src/api/bot/swagger.ts",
-        "init": "tsx ./scripts/initDev.ts",
+        "init": "tsx ./scripts/initDev.mts",
         "migrate-state": "tsx ./scripts/migrateState.ts",
         "migrations": "npx drizzle-kit generate"
     },

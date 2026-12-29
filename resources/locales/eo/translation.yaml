@@ -526,6 +526,7 @@ embassy:
                 Kontrolo de la komputilo en la komando /gaming
             fail: ⚠️ Ne eblis generi bildon, sed ĉu /gaming certe estas ŝaltita kaj ankoraŭ ne mortis de amaso da petoj?
         ask:
+            progress: Mi pensas…
             help: |
                 🔮 Demandu al la neŭra reto. Havebla nur en grupaj spacaj babiloj. Haveblaj modeloj povas esti kontrolitaj ĉi tie /models
             usage: |
@@ -533,7 +534,7 @@ embassy:
                 #`/ask llama3.2:latest Kiel fliki KDE sub FreeBSD#`
                 💬 Demandu GPT:
                 #`/gpt Skribu kodon en Python kiu inversigas la enigan ĉenon#`
-                💬 Demandu defaŭltan Ollama-modelon:
+                💬 Demandu la aprioran modelon:
                 #`/ollama Kio estas Hakerspaco?#`
             notset: ⚠️ Roboto ankoraŭ ne estas agordita por ĉi tiu funkcio
             error: ⚠️ Io misokazis, ĉu la modelo ekzistas kaj ĉu ĝi funkcias?
@@ -704,7 +705,9 @@ service:
         replaced: |
             🔄 Uzu #`{{replacement}}#` anstataŭe
     tldr:
+        collecting: ⏳ Kolektante mesaĝojn…
         progress: ⏳ Resumante…
+        partialDelivery: ⚠️ Ne eblis sendi la reston de la resumo.
         failed: ⚠️ Ne eblis krei resumon
         prompt: |
             Jen mesaĝoj el babilejo en mesaĝilo. Menciu la ĉefajn temojn diskutitajn de homoj kaj kiu parolis pri ili, donu resumon se necese

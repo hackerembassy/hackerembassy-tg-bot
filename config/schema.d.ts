@@ -334,6 +334,7 @@ export interface StableDiffusionConfig {
 }
 export interface OpenWebUIConfig {
     base: string;
+    idleTimeoutMs: number;
     model: string;
     toolIds?: string[];
 }

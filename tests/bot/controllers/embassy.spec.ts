@@ -1,6 +1,12 @@
+import config from "config";
+
+import { BotConfig } from "@config";
 import { TEST_USERS } from "@data/seed";
+import EmbassyController from "@hackembot/controllers/embassy";
 
 import embassyService from "@services/embassy/embassy";
+import { openAI } from "@services/neural/openai";
+import { openwebui } from "@services/neural/openwebui";
 
 import { createMockBot, createMockMessage } from "../../mocks/bot";
 
@@ -8,6 +14,86 @@ describe("Bot Embassy commands:", () => {
     const mockBot = createMockBot();
 
     afterEach(() => jest.clearAllMocks());
+
+    test("the fallback waits for a complete answer before posting its label and reply", async () => {
+        const answer = Promise.withResolvers<string>();
+        const completion = jest.spyOn(openAI, "askChat").mockReturnValue(answer.promise);
+        const stream = jest.spyOn(openAI, "askChatStream").mockRejectedValue(new Error("Unexpected streaming request"));
+        const send = jest.spyOn(mockBot, "sendMessageExt");
+        const msg = createMockMessage("/unknown", TEST_USERS.admin).message!;
+
+        const reply = EmbassyController.guessHandler(mockBot, msg, "unknown");
+        try {
+            expect(completion).toHaveBeenCalledWith("unknown", "embassy.neural.contexts.guess");
+            expect(send).not.toHaveBeenCalled();
+
+            answer.resolve("Final answer");
+            await reply;
+
+            expect(stream).not.toHaveBeenCalled();
+            expect(send).toHaveBeenCalledTimes(1);
+            expect(send).toHaveBeenCalledWith(msg.chat.id, "[ai generated] Final answer", msg);
+            mockBot.popResults();
+        } finally {
+            answer.resolve("");
+            await reply;
+            completion.mockRestore();
+            stream.mockRestore();
+            send.mockRestore();
+        }
+    });
+
+    test("/glados shows status, then streams only the visible answer", async () => {
+        const chatId = config.get<BotConfig>("bot").chats.test;
+        const request = jest.spyOn(openwebui, "generateOpenAiStream").mockImplementation(() =>
+            Promise.resolve(
+                (async function* () {
+                    yield await Promise.resolve({ response: "private thinking", scope: "thinking", done: false });
+                    yield { response: "Visible", done: false };
+                    yield { response: " answer", done: false };
+                    yield { done: true };
+                })()
+            )
+        );
+        const typing = jest.spyOn(mockBot, "sendChatAction").mockResolvedValue(true);
+
+        try {
+            await mockBot.processUpdate(createMockMessage("/glados Hello", TEST_USERS.admin, Date.now(), chatId));
+            expect(request).toHaveBeenCalledWith("Hello", undefined, "glados");
+            expect(mockBot.popResults()).toEqual(["embassy\\.neural\\.ask\\.progress", "Visible", "Visible answer"]);
+        } finally {
+            request.mockRestore();
+            typing.mockRestore();
+            mockBot.messageHistory.clearAll();
+        }
+    });
+
+    test("/glados preserves visible text and posts an error separately after a stream fails", async () => {
+        const chatId = config.get<BotConfig>("bot").chats.test;
+        const request = jest.spyOn(openwebui, "generateOpenAiStream").mockImplementation(() =>
+            Promise.resolve(
+                (async function* () {
+                    yield await Promise.resolve({ response: "Visible beginning", done: false });
+                    yield { error: "Mocked upstream error", done: true };
+                })()
+            )
+        );
+        const typing = jest.spyOn(mockBot, "sendChatAction").mockResolvedValue(true);
+        const send = jest.spyOn(mockBot, "sendMessageExt");
+        const edit = jest.spyOn(mockBot, "editMessageTextExt");
+
+        try {
+            await mockBot.processUpdate(createMockMessage("/glados Hello", TEST_USERS.admin, Date.now(), chatId));
+            expect(edit.mock.calls.map(([text]) => text)).toEqual(["Visible beginning"]);
+            expect(send.mock.calls.map(([, text]) => text)).toEqual(["embassy.neural.ask.progress", "embassy.neural.ask.error"]);
+            mockBot.popResults();
+        } finally {
+            request.mockRestore();
+            typing.mockRestore();
+            send.mockRestore();
+            edit.mockRestore();
+        }
+    });
 
     test("a tenant whose device is detected inside can unlock the door", async () => {
         (embassyService.isAnyDeviceInside as jest.Mock).mockResolvedValueOnce(true);

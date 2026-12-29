@@ -35,7 +35,7 @@ npm run lint-fix
 npm run typecheck         # tsc --noEmit --skipLibCheck
 npm run pretty            # prettier --write
 
-npm run init               # scripts/initDev.ts — first-time local setup
+npm run init               # scripts/initDev.mts — first-time local setup
 npm run migrations         # drizzle-kit generate, after editing src/data/schema.ts
 ```
 

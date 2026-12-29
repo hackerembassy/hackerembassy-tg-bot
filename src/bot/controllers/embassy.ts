@@ -33,12 +33,10 @@ import {
 import HackerEmbassyBot from "../core/classes/HackerEmbassyBot";
 import { ButtonFlags, InlineButton } from "../core/inlineButtons";
 import t, { SupportedLanguage } from "../core/localization";
-import { MessageStreamingError } from "../core/errors";
-import { stripThinkingScope } from "../core/converters";
 import { BotCustomEvent, BotController, BotMessageContextMode, MessageHistoryEntry } from "../core/types";
 import * as helpers from "../core/helpers";
 import * as TextGenerators from "../text";
-import { effectiveName, extractPhotoId, OptionalParam } from "../core/helpers";
+import { effectiveName, extractPhotoId, historyTopic, OptionalParam } from "../core/helpers";
 
 const embassyApiConfig = config.get<EmbassyApiConfig>("embassy-api");
 const botConfig = config.get<BotConfig>("bot");
@@ -780,20 +778,6 @@ export default class EmbassyController implements BotController {
         return bot.sendMessageExt(msg.chat.id, t("embassy.neural.models", { modelsList }), msg);
     }
 
-    private static async sendOpenAiAnswer(
-        bot: HackerEmbassyBot,
-        msg: Message,
-        combined: Optional<string>
-    ): Promise<Nullable<{ message: Message; text: string }>> {
-        const text = await openAI.askChat(combined ?? "", t("embassy.neural.contexts.default"));
-        const message = await bot.sendMessageExt(msg.chat.id, text, msg, {
-            parse_mode: "GFM",
-            reply_parameters: { message_id: msg.message_id },
-        });
-
-        return message ? { message, text } : null;
-    }
-
     // Lets a plain reply to one of our own LLM answers continue that conversation with the same
     // model, without the user having to type /ask again. Only called for replies to messages the
     // bot itself sent (core checks that before invoking this).
@@ -839,53 +823,42 @@ export default class EmbassyController implements BotController {
         if (isEmptyPrompt)
             return bot.sendMessageExt(msg.chat.id, t("embassy.neural.ask.help") + t("embassy.neural.ask.usage"), msg);
 
-        const loading = setInterval(() => void bot.sendChatAction(msg.chat.id, "typing", msg), 5000);
-
-        try {
-            void bot.sendChatAction(msg.chat.id, "typing", msg);
-
-            const result = isOpenAiModel
-                ? await EmbassyController.sendOpenAiAnswer(bot, msg, combined)
-                : await bot.sendStreamedMessage(
-                      msg.chat.id,
-                      await openwebui.generateOpenAiStream(combined ?? "", imageBase64, model),
-                      msg,
-                      { parse_mode: "GFM", reply_parameters: { message_id: msg.message_id } }
-                  );
-
-            if (result) {
-                if (prompt)
-                    bot.messageHistory.push(msg.chat.id, {
-                        messageId: msg.message_id,
-                        text: prompt,
-                        from: msg.from ? effectiveName(msg.from) : undefined,
-                        replyToMessageId: msg.reply_to_message?.message_id,
-                    });
-
-                bot.messageHistory.push(msg.chat.id, {
-                    messageId: result.message.message_id,
-                    text: stripThinkingScope(result.text),
-                    from: bot.name,
-                    replyToMessageId: msg.message_id,
-                    model,
-                });
+        const result = await bot.sendLlmReply(
+            msg,
+            () =>
+                isOpenAiModel
+                    ? openAI.askChatStream(combined ?? "", t("embassy.neural.contexts.default"))
+                    : openwebui.generateOpenAiStream(combined ?? "", imageBase64, model),
+            error => {
+                if (error instanceof Error && error.message === MODEL_NOT_FOUND_ERROR) {
+                    return t("embassy.neural.ask.modelnotfound", { model }) + "\n" + t("embassy.neural.ask.usage");
+                }
+                logger.error(error);
+                return t("embassy.neural.ask.error");
             }
+        );
+        if (!result) return null;
 
-            return result?.message ?? null;
-        } catch (error) {
-            if (error instanceof MessageStreamingError && error.message === MODEL_NOT_FOUND_ERROR) {
-                return bot.sendMessageExt(
-                    msg.chat.id,
-                    t("embassy.neural.ask.modelnotfound", { model }) + "\n" + t("embassy.neural.ask.usage"),
-                    msg
-                );
-            }
-            logger.error(error);
+        const topicId = historyTopic(msg);
+        if (prompt)
+            bot.messageHistory.push(msg.chat.id, {
+                messageId: msg.message_id,
+                topicId,
+                text: prompt,
+                from: msg.from ? effectiveName(msg.from) : undefined,
+                replyToMessageId: msg.reply_to_message?.message_id,
+            });
 
-            return await bot.sendMessageExt(msg.chat.id, t("embassy.neural.ask.error"), msg);
-        } finally {
-            clearInterval(loading);
-        }
+        bot.messageHistory.push(msg.chat.id, {
+            messageId: result.message.message_id,
+            topicId,
+            text: result.text,
+            from: bot.name,
+            replyToMessageId: msg.message_id,
+            model,
+        });
+
+        return result.message;
     }
 
     @Route(["ena", "checkena", "checkoutages", "outages"])

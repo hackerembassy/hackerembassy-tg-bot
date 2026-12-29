@@ -203,6 +203,7 @@ export interface SerializedFunction {
 
 export interface MessageHistoryEntry {
     messageId: number;
+    topicId?: number;
     text?: string;
     from?: string;
     datetime: number;

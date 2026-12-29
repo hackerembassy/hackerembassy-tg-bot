@@ -40,7 +40,7 @@ import { UserRole } from "@data/types";
 import logger from "@services/common/logger";
 import { hasRole, isBanned, userService } from "@services/domain/user";
 
-import { chunkSubstr, safeJsonParse } from "@utils/text";
+import { chunkSubstr, safeJsonParse, splitAtParagraphs } from "@utils/text";
 import { hashMD5 } from "@utils/common";
 import { readFileAsBase64 } from "@utils/filesystem";
 import { DeltaStream } from "@services/neural/openwebui";
@@ -48,7 +48,7 @@ import telemetry from "@services/common/telemetry";
 
 import t, { DEFAULT_LANGUAGE, isSupportedLanguage } from "../localization";
 import { GFMToTelegramMarkdown, taggedMarkdownToTelegramMarkdownV2 } from "../converters";
-import { effectiveName, tgUserLink } from "../helpers";
+import { effectiveName, GENERAL_TOPIC_ID, historyTopic, tgUserLink } from "../helpers";
 import BotMessageContext from "./BotMessageContext";
 import BotState from "./BotState";
 import {
@@ -95,7 +95,7 @@ import {
 } from "../types";
 import { ButtonFlags, InlineButton, InlineButtonResult, resolveKeyboard } from "../inlineButtons";
 import ChatBridge from "./ChatBridge";
-import { NonTopicChats, PublicChats } from "../decorators";
+import { isSummaryHistoryChat, PublicChats } from "../decorators";
 import CommandRouter, { AddAliasResult, ResolvedRoute } from "./CommandRouter";
 import MessageStreamer, { MessageStreamOptions } from "./MessageStreamer";
 
@@ -491,7 +491,8 @@ export default class HackerEmbassyBot extends TelegramBot {
         stream: DeltaStream,
         msg: Message,
         options: SendMessageOptions = {},
-        streamOptions: MessageStreamOptions = {}
+        streamOptions: MessageStreamOptions = {},
+        onVisibleMessage?: (message: Message) => void
     ): Promise<Nullable<{ message: Message; text: string }>> {
         const requestedParseMode = options.parse_mode === "GFM" ? "GFM" : "";
 
@@ -499,23 +500,65 @@ export default class HackerEmbassyBot extends TelegramBot {
             stream,
             requestedParseMode,
             {
-                onTyping: () => void this.sendChatAction(chatId, "typing", msg),
-                sendText: (text, parseMode) => this.sendMessageExt(chatId, text, msg, { ...options, parse_mode: parseMode }),
+                onTyping: () => void this.sendChatAction(chatId, "typing", msg).catch(error => logger.warn(error)),
+                sendText: async (text, parseMode) => {
+                    const message = await this.sendMessageExt(chatId, text, msg, { ...options, parse_mode: parseMode });
+                    if (message) onVisibleMessage?.(message);
+                    return message;
+                },
                 editText: async (text, target, parseMode) => {
                     try {
-                        return await this.editMessageTextExt(text, target, {
+                        const edited = await this.editMessageTextExt(text, target, {
                             chat_id: target.chat.id,
                             message_id: target.message_id,
                             parse_mode: parseMode,
                         });
+                        if (edited) onVisibleMessage?.(typeof edited === "boolean" ? target : edited);
+                        return edited;
                     } catch (error) {
                         if (error instanceof Error && error.message.includes("message is not modified")) return true;
                         throw error;
                     }
                 },
             },
-            streamOptions
+            { ...streamOptions, hiddenScope: "thinking" }
         );
+    }
+
+    async sendLlmReply(
+        msg: Message,
+        createStream: () => Promise<DeltaStream>,
+        onError: (error: unknown) => string
+    ): Promise<Nullable<{ message: Message; text: string }>> {
+        const chatId = msg.chat.id;
+        const options = { parse_mode: "GFM" as const, reply_parameters: { message_id: msg.message_id } };
+        const progress = await this.sendMessageExt(chatId, t("embassy.neural.ask.progress"), msg, options);
+        if (!progress) return null;
+
+        const typing = setInterval(
+            () => void this.sendChatAction(chatId, "typing", msg).catch(error => logger.warn(error)),
+            5000
+        );
+        const delivery: { last?: Message } = {};
+        try {
+            const stream = await createStream();
+
+            const result = await this.sendStreamedMessage(chatId, stream, msg, options, { initialMessage: progress }, message => {
+                delivery.last = message;
+            });
+            if (result) return result;
+            throw new Error("LLM returned no answer");
+        } catch (error) {
+            const failure = onError(error);
+            await (delivery.last
+                ? this.sendMessageExt(chatId, failure, msg, {
+                      reply_parameters: { message_id: delivery.last.message_id, allow_sending_without_reply: true },
+                  })
+                : this.editMessageTextExt(failure, progress, { chat_id: chatId, message_id: progress.message_id }));
+            return null;
+        } finally {
+            clearInterval(typing);
+        }
     }
 
     // "GFM" is a custom parse_mode for text written in GitHub Flavored Markdown - it's converted to
@@ -602,6 +645,77 @@ export default class HackerEmbassyBot extends TelegramBot {
 
     sendChatAction(chatId: ChatId, action: string, msg: Message, options: SendChatActionOptions = {}): Promise<boolean> {
         return super.sendChatAction(chatId, action, this.applyMessageContext(options, msg));
+    }
+
+    async sendSummary(chatId: number, text: string, command: Nullable<Message>, progress?: Message): Promise<Nullable<Message>> {
+        const reply = command ? { message_id: command.message_id, allow_sending_without_reply: true } : undefined;
+        const replyOptions = { reply_parameters: reply };
+        let lastMessage: Nullable<Message> = null;
+
+        const sendPlainParts = async (remaining: string) => {
+            for (const part of splitAtParagraphs(remaining, 4096)) {
+                if (!part.trim()) continue;
+                const send = (parse_mode: "GFM" | "") =>
+                    progress && !lastMessage
+                        ? this.editMessageTextExt(part, progress, {
+                              chat_id: chatId,
+                              message_id: progress.message_id,
+                              parse_mode,
+                          })
+                        : this.sendMessageExt(chatId, part, command, { ...replyOptions, parse_mode });
+                let result;
+                try {
+                    result = await send("GFM");
+                } catch (error) {
+                    if (!(error instanceof TelegramBot.errors.TelegramError) || error.response?.status !== 400) throw error;
+                    result = await send("");
+                }
+                if (result) lastMessage = typeof result === "boolean" ? (progress ?? null) : result;
+            }
+            return lastMessage;
+        };
+
+        try {
+            if (text.length <= 4096) return await sendPlainParts(text);
+
+            const parts = splitAtParagraphs(text, 32768);
+            for (const [index, part] of parts.entries()) {
+                if (!part.trim()) continue;
+                const rich_message = JSON.stringify({ markdown: part });
+                try {
+                    lastMessage = await (progress && !lastMessage
+                        ? this.http.request<Message>("editMessageText", {
+                              form: { chat_id: chatId, message_id: progress.message_id, rich_message },
+                          })
+                        : this.http.request<Message>("sendRichMessage", {
+                              form: this.applyMessageContext(
+                                  { chat_id: chatId, rich_message, reply_parameters: JSON.stringify(reply) },
+                                  command
+                              ),
+                          }));
+                } catch (error) {
+                    // Telegram can reject unsupported rich messages, oversized block trees or malformed markup.
+                    // A transport failure is ambiguous, so do not resend it in a different format.
+                    const rejected =
+                        error instanceof TelegramBot.errors.TelegramError &&
+                        [400, 404, 413, 501].includes(error.response?.status ?? 0);
+                    const unsupported =
+                        error instanceof TelegramBot.errors.ParseError && [404, 501].includes(error.response?.status ?? 0);
+                    if (!rejected && !unsupported) throw error;
+
+                    return await sendPlainParts(parts.slice(index).join(""));
+                }
+            }
+        } catch (error) {
+            if (!lastMessage) throw error;
+
+            logger.error(error);
+            await this.sendMessageExt(chatId, t("service.tldr.partialDelivery"), command, replyOptions).catch(error =>
+                logger.error(error)
+            );
+        }
+
+        return lastMessage;
     }
 
     async sendLongMessage(chatId: ChatId, text: string, msg: Message, options: SendMessageOptions = {}): Promise<void> {
@@ -736,12 +850,12 @@ export default class HackerEmbassyBot extends TelegramBot {
                     botConfig.features.history &&
                     message.from &&
                     !message.from.is_bot &&
-                    // TODO: Allow public chats after testing
-                    NonTopicChats.includes(message.chat.id) &&
+                    isSummaryHistoryChat(message) &&
                     messageText
                 ) {
                     this.messageHistory.push(message.chat.id, {
                         messageId: message.message_id,
+                        topicId: historyTopic(message),
                         text: messageText,
                         from: effectiveName(message.from),
                         replyToMessageId: message.reply_to_message?.message_id,
@@ -766,7 +880,8 @@ export default class HackerEmbassyBot extends TelegramBot {
 
             const messageContext = this.startContext(message, user, command);
             messageContext.language = isSupportedLanguage(user.language) ? user.language : DEFAULT_LANGUAGE;
-            messageContext.messageThreadId = message.is_topic_message ? message.message_thread_id : undefined;
+            const topicId = historyTopic(message);
+            messageContext.messageThreadId = topicId === GENERAL_TOPIC_ID ? undefined : topicId;
 
             // Try to guess the answer if no route is found for members, especially for @CabiaRangris
             if (!route) {

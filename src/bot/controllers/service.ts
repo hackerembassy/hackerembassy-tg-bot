@@ -8,6 +8,7 @@ import {
     AllowedChats,
     FeatureFlag,
     GreetingsChats,
+    isSummaryHistoryChat,
     Members,
     NonTopicChats,
     PublicChats,
@@ -33,7 +34,7 @@ import HackerEmbassyBot from "../core/classes/HackerEmbassyBot";
 import { InlineButton } from "../core/inlineButtons";
 import t, { DEFAULT_LANGUAGE, isSupportedLanguage, PUBLIC_LANGUAGES, TEST_LANGUAGE } from "../core/localization";
 import { BotController, MessageHistoryEntry } from "../core/types";
-import { OptionalParam, tgUserLink } from "../core/helpers";
+import { GENERAL_TOPIC_ID, historyTopic, OptionalParam, tgUserLink } from "../core/helpers";
 import EmbassyController from "./embassy";
 import StatusController from "./status";
 
@@ -73,60 +74,76 @@ export default class ServiceController implements BotController {
     @FeatureFlag("ai")
     @FeatureFlag("history")
     static async tldrHandler(bot: HackerEmbassyBot, msg: Message, token: string, promptOverride?: string) {
-        if (!NonTopicChats.includes(msg.chat.id)) {
+        if (!isSummaryHistoryChat(msg)) {
             return bot.sendMessageExt(msg.chat.id, t("service.tldr.notready"), msg);
         }
 
-        let selectedMessages: MessageHistoryEntry[];
-
-        if (token && isTimeRangeKeyword(token)) {
-            const { fromMs, toMs } = getTimeRange(token);
-            selectedMessages = bot.messageHistory.getInRange(msg.chat.id, fromMs, toMs);
-        } else if (token && isCompactDurationToken(token)) {
-            selectedMessages = bot.messageHistory.getInRange(msg.chat.id, Date.now() - (tryDurationStringToMs(token) ?? 0));
-        } else {
-            const countToSummarize = Number(token);
-
-            if (Number.isNaN(countToSummarize) || countToSummarize < 0 || countToSummarize > botConfig.history.messagesLimit) {
-                return bot.sendMessageExt(msg.chat.id, t("service.tldr.help"), msg);
-            }
-
-            const chatHistory = bot.messageHistory.getAll(msg.chat.id).toReversed();
-            selectedMessages = countToSummarize > 0 ? chatHistory.slice(-countToSummarize) : chatHistory;
+        const isTimeRange = token && isTimeRangeKeyword(token);
+        const isDuration = token && isCompactDurationToken(token);
+        const countToSummarize = Number(token);
+        if (
+            !isTimeRange &&
+            !isDuration &&
+            (Number.isNaN(countToSummarize) || countToSummarize < 0 || countToSummarize > botConfig.history.messagesLimit)
+        ) {
+            return bot.sendMessageExt(msg.chat.id, t("service.tldr.help"), msg);
         }
 
-        if (selectedMessages.length === 0) {
-            return bot.sendMessageExt(msg.chat.id, t("service.tldr.empty"), msg);
-        }
-
-        let prompt = promptOverride ?? t("service.tldr.prompt") + "\n\n";
-        for (const message of selectedMessages) {
-            if (message.text) prompt += `${message.from}: ${message.text}\n`;
-        }
-
-        const progress = await bot.sendMessageExt(msg.chat.id, t("service.tldr.progress"), msg, {
+        const progress = await bot.sendMessageExt(msg.chat.id, t("service.tldr.collecting"), msg, {
             reply_parameters: { message_id: msg.message_id },
         });
         if (!progress) return null;
 
+        const editTarget = { chat_id: progress.chat.id, message_id: progress.message_id };
         try {
-            const result = await bot.sendStreamedMessage(
-                msg.chat.id,
-                await openwebui.generateOpenAiStream(prompt, undefined, botConfig.history.summaryModel, false),
-                msg,
-                { parse_mode: "GFM" },
-                { initialMessage: progress, hiddenScope: "thinking" }
-            );
-            if (result) return result;
+            const topicId = historyTopic(msg);
+            let selectedMessages: MessageHistoryEntry[];
+
+            if (isTimeRange) {
+                const { fromMs, toMs } = getTimeRange(token);
+                selectedMessages = bot.messageHistory.getInRange(msg.chat.id, fromMs, toMs, topicId);
+            } else if (isDuration) {
+                selectedMessages = bot.messageHistory.getInRange(
+                    msg.chat.id,
+                    Date.now() - (tryDurationStringToMs(token) ?? 0),
+                    undefined,
+                    topicId
+                );
+            } else {
+                const chatHistory = bot.messageHistory.getAll(msg.chat.id, topicId).toReversed();
+                selectedMessages = countToSummarize > 0 ? chatHistory.slice(-countToSummarize) : chatHistory;
+            }
+
+            if (selectedMessages.length === 0) {
+                return await bot.editMessageTextExt(t("service.tldr.empty"), progress, editTarget);
+            }
+
+            let prompt = promptOverride ?? t("service.tldr.prompt") + "\n\n";
+            for (const message of selectedMessages) {
+                if (message.text) prompt += `${message.from}: ${message.text}\n`;
+            }
+
+            await bot.editMessageTextExt(t("service.tldr.progress"), progress, editTarget);
+            const stream = await openwebui.generateOpenAiStream(prompt, undefined, botConfig.history.summaryModel, false);
+            let summary = "";
+            let completed = false;
+
+            for await (const chunk of stream) {
+                if (chunk.error) throw new Error(chunk.error);
+                if (chunk.scope !== "thinking") summary += chunk.response ?? "";
+                if (chunk.done) {
+                    completed = true;
+                    break;
+                }
+            }
+
+            if (completed && summary.trim()) return await bot.sendSummary(msg.chat.id, summary.trim(), msg, progress);
         } catch (error) {
             logger.error(error);
         }
 
         try {
-            await bot.editMessageTextExt(t("service.tldr.failed"), progress, {
-                chat_id: progress.chat.id,
-                message_id: progress.message_id,
-            });
+            await bot.editMessageTextExt(t("service.tldr.failed"), progress, editTarget);
         } catch (error) {
             logger.error(error);
         }
@@ -138,18 +155,22 @@ export default class ServiceController implements BotController {
     @AllowedChats(PublicChats)
     @FeatureFlag("dailydigest")
     static async sendDailyDigestHandler(bot: HackerEmbassyBot, msg: Nullable<Message>, targetChatId?: number) {
-        if (msg && !NonTopicChats.includes(msg.chat.id)) {
-            return bot.sendMessageExt(msg.chat.id, t("service.tldr.notready"), null);
+        if (msg && (!NonTopicChats.includes(msg.chat.id) || (msg.is_topic_message && historyTopic(msg) === undefined))) {
+            return bot.sendMessageExt(msg.chat.id, t("service.tldr.notready"), msg);
         }
 
-        // Interactive calls summarize the chat they were run in; cron jobs (msg === null) pass an explicit targetChatId.
+        // Cron posts into General for forum chats. Its input must use the same topic.
         const chatId = msg?.chat.id ?? targetChatId ?? botConfig.chats.main;
-        const notifyEmpty = () => (msg ? bot.sendMessageExt(chatId, t("service.tldr.empty"), null) : undefined);
+        const notifyEmpty = () => (msg ? bot.sendMessageExt(chatId, t("service.tldr.empty"), msg) : undefined);
 
+        let progress: Nullable<Message> = null;
         try {
             const { fromMs, toMs } = getTimeRange("yesterday");
-            const selectedMessages = bot.messageHistory.getInRange(chatId, fromMs, toMs);
+            const messages = bot.messageHistory.getInRange(chatId, fromMs, toMs);
+            if (messages.length === 0) return notifyEmpty();
 
+            const topicId = msg ? historyTopic(msg) : (await bot.getChat(chatId)).is_forum ? GENERAL_TOPIC_ID : undefined;
+            const selectedMessages = messages.filter(entry => entry.topicId === topicId);
             if (selectedMessages.length === 0) return notifyEmpty();
 
             let prompt = "";
@@ -157,15 +178,34 @@ export default class ServiceController implements BotController {
                 if (message.text) prompt += `${message.from}: ${message.text}\n`;
             }
 
+            if (msg) {
+                progress = await bot.sendMessageExt(chatId, t("service.tldr.progress"), msg, {
+                    reply_parameters: { message_id: msg.message_id },
+                });
+                if (!progress) return null;
+            }
+
             const summary = await openwebui.generateOpenAi(prompt, undefined, botConfig.history.digestModel, false);
 
-            if (!summary.trim()) return notifyEmpty();
+            if (!summary.trim()) {
+                if (progress)
+                    return await bot.editMessageTextExt(t("service.tldr.empty"), progress, {
+                        chat_id: chatId,
+                        message_id: progress.message_id,
+                    });
+                return notifyEmpty();
+            }
 
             const text = `${t("service.digest.header")}\n\n${summary}`;
 
-            return await bot.sendMessageExt(chatId, text, null, { parse_mode: "GFM" });
+            return await bot.sendSummary(chatId, text, msg, progress ?? undefined);
         } catch (error) {
             logger.error(`Failed to send daily digest: ${(error as Error).message}`);
+            if (progress)
+                return await bot.editMessageTextExt(t("service.tldr.failed"), progress, {
+                    chat_id: chatId,
+                    message_id: progress.message_id,
+                });
             return;
         }
     }

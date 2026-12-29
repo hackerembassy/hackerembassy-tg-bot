@@ -11,6 +11,36 @@ class InMemoryMessageLogStore implements MessageLogStore {
     clearAll(): void {}
 }
 
+describe("MessageHistory retention", () => {
+    it("evicts only entries from the topic that reached its limit", () => {
+        const chatId = 1;
+        const history = new MessageHistory(new InMemoryMessageLogStore(), 2);
+
+        const entries = [
+            { messageId: 1 }, // Older entry with an unknown topic.
+            { messageId: 2, topicId: 10 },
+            { messageId: 3, topicId: 20 },
+            { messageId: 4, topicId: 1 }, // General.
+            { messageId: 5, topicId: 10 },
+            { messageId: 6, topicId: 10 },
+        ];
+        for (const entry of entries) history.push(chatId, entry);
+
+        expect(history.getAll(chatId, 10).map(entry => entry.messageId)).toEqual([6, 5]);
+        expect(history.getAll(chatId, 20).map(entry => entry.messageId)).toEqual([3]);
+        expect(history.getAll(chatId, 1).map(entry => entry.messageId)).toEqual([4]);
+        expect(history.getAll(chatId).map(entry => entry.messageId)).toEqual([6, 5, 4, 3, 1]);
+    });
+
+    it("still applies one limit to ordinary chat history", () => {
+        const history = new MessageHistory(new InMemoryMessageLogStore(), 2);
+
+        for (const messageId of [1, 2, 3]) history.push(1, { messageId });
+
+        expect(history.getAll(1).map(entry => entry.messageId)).toEqual([3, 2]);
+    });
+});
+
 describe("MessageHistory.getInRange", () => {
     const chatId = 1;
 

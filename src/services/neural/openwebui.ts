@@ -6,7 +6,11 @@ import split2 from "split2";
 
 import { NeuralConfig } from "@config";
 
-import { ChatCompletionResponse } from "./openai";
+import type { ChatCompletionResponse } from "./openai";
+import { completionError, DeltaStream, MODEL_NOT_FOUND_ERROR, openTimedChatStream, VisibleAnswer } from "./chatCompletionStream";
+
+export { MODEL_NOT_FOUND_ERROR } from "./chatCompletionStream";
+export type { DeltaObject, DeltaStream } from "./chatCompletionStream";
 
 const neuralConfig = config.get<NeuralConfig>("neural");
 
@@ -47,85 +51,6 @@ interface ImageContent {
 // Define a type that captures both possibilities
 type OpenAIContentItem = TextContent | ImageContent;
 
-// Transforms
-const OPENAI_LINE_PREFIX = "data: ";
-const OPEN_AI_DONE_MARK = "[DONE]";
-const OPEN_AI_NOT_FOUND = '{"detail":"Model not found"}';
-
-// Shared error messages
-export const MODEL_NOT_FOUND_ERROR = "Model not found";
-
-export type DeltaStream = AsyncIterable<DeltaObject>;
-
-export type DeltaObject = {
-    response?: string;
-    scope?: string;
-    done: boolean;
-    error?: string;
-};
-
-//{"selected_model_id": "gemma3:4b-it-qat"}
-export type SelectedModelResponse = {
-    selected_model_id: string;
-};
-
-//{"detail":"'content'"}
-export type OllamaErrorResponse = {
-    detail: string;
-};
-
-export type ToolResultResponse = {
-    sources: unknown[];
-};
-
-function wrapOpenAiChunk() {
-    return new Transform({
-        readableObjectMode: true,
-        writableObjectMode: true,
-        transform(line: string, encoding, callback) {
-            line = line.trim();
-            if (!line) return callback();
-
-            if (line.startsWith(OPENAI_LINE_PREFIX)) {
-                const trimmedLine = line.slice(OPENAI_LINE_PREFIX.length).trim();
-
-                if (trimmedLine === OPEN_AI_DONE_MARK) {
-                    this.push({ response: null, done: true });
-                    return void this.push(null);
-                }
-
-                const parsedLine = JSON.parse(trimmedLine) as
-                    ChatCompletionResponse | SelectedModelResponse | OllamaErrorResponse | ToolResultResponse;
-
-                if ("selected_model_id" in parsedLine) return callback();
-                if ("sources" in parsedLine) return callback();
-                if ("detail" in parsedLine) {
-                    this.push({ response: parsedLine.detail, done: true });
-                    return void this.push(null);
-                }
-
-                const content = parsedLine.choices[0].delta?.content;
-                const reasoningContent = parsedLine.choices[0].delta?.reasoning_content;
-
-                if (!content && !reasoningContent) {
-                    this.push({ response: null, done: true });
-                    return void this.push(null);
-                } else {
-                    this.push({
-                        response: content ?? reasoningContent,
-                        done: false,
-                        scope: reasoningContent === undefined ? undefined : "thinking",
-                    });
-                }
-            } else if (line === OPEN_AI_NOT_FOUND) {
-                this.push({ response: null, done: true, error: MODEL_NOT_FOUND_ERROR });
-                return void this.push(null);
-            }
-            callback();
-        },
-    });
-}
-
 function wrapOllamaChunk() {
     return new Transform({
         readableObjectMode: true,
@@ -140,7 +65,10 @@ function wrapOllamaChunk() {
 export class OpenWebUI {
     public base: string;
 
-    constructor(private readonly apiKey: string) {
+    constructor(
+        private readonly apiKey: string,
+        private readonly idleTimeoutMs = neuralConfig.openwebui.idleTimeoutMs
+    ) {
         this.base = neuralConfig.openwebui.base;
     }
 
@@ -197,7 +125,8 @@ export class OpenWebUI {
         image: string | undefined,
         model: string,
         stream: boolean,
-        useTools: boolean
+        useTools: boolean,
+        signal: AbortSignal
     ) {
         const headers = {
             Authorization: `Bearer ${this.apiKey}`,
@@ -226,36 +155,47 @@ export class OpenWebUI {
             method: "POST",
             headers,
             body: JSON.stringify(data),
+            signal,
         });
 
         if (!response.ok) {
             const errorText = await response.text();
-            throw new Error(`${this.base} is not available: ${response.statusText} - ${errorText}`);
+            if ([400, 404].includes(response.status) && errorText.includes(MODEL_NOT_FOUND_ERROR)) {
+                throw new Error(MODEL_NOT_FOUND_ERROR);
+            }
+            throw new Error(`Open WebUI request failed (HTTP ${response.status})`);
         }
 
         return response;
     }
 
-    async generateOpenAiStream(prompt: string, image?: string, model: string = OpenWebUI.defaultModel, useTools = true) {
-        const response = await this.generateOpenAiChatBase(prompt, image, model, true, useTools);
-
-        if (!response.body) {
-            throw new Error("Streaming not supported: no response body.");
-        }
-
-        return response.body.pipe(split2()).pipe(wrapOpenAiChunk()) as DeltaStream;
+    generateOpenAiStream(prompt: string, image?: string, model: string = OpenWebUI.defaultModel, useTools = true) {
+        return openTimedChatStream(
+            signal => this.generateOpenAiChatBase(prompt, image, model, true, useTools, signal),
+            this.idleTimeoutMs,
+            "Open WebUI"
+        );
     }
 
     async generateOpenAi(
         prompt: string,
-        image?: string,
+        image: string | undefined,
         model: string = OpenWebUI.defaultModel,
         useTools = true
     ): Promise<string> {
-        const response = await this.generateOpenAiChatBase(prompt, image, model, false, useTools);
-        const body = (await response.json()) as ChatCompletionResponse;
-
-        return body.choices[0].message.content;
+        const signal = AbortSignal.timeout(this.idleTimeoutMs);
+        try {
+            const response = await this.generateOpenAiChatBase(prompt, image, model, false, useTools, signal);
+            const body = (await response.json()) as ChatCompletionResponse;
+            const choice = body.choices[0];
+            const error = completionError(choice.finish_reason);
+            if (error) throw new Error(error);
+            const answer = new VisibleAnswer();
+            return answer.push(choice.message.content ?? "") + answer.finish();
+        } catch (error) {
+            signal.throwIfAborted();
+            throw error;
+        }
     }
 
     async getModels() {

@@ -6,6 +6,16 @@ import { sanitizeUsername } from "@services/domain/user";
 
 import { ITelegramUser } from "./types";
 
+export const GENERAL_TOPIC_ID = 1;
+
+// Telegram can omit the thread ID in a forum's General topic. Keep it distinct
+// from legacy history, which has no trustworthy topic information.
+export function historyTopic(msg: Message): number | undefined {
+    if (msg.is_topic_message) return msg.message_thread_id;
+    if (msg.chat.type === "supergroup" && msg.chat.is_forum) return GENERAL_TOPIC_ID;
+    return undefined;
+}
+
 export class OptionalRegExp extends RegExp {}
 
 export function OptionalParam(paramregex: RegExp) {

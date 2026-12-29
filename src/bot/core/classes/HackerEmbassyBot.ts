@@ -106,6 +106,15 @@ export function isFileIdRejection(error: unknown): boolean {
     return error instanceof Error && /file/i.test(error.message);
 }
 
+// Retry as text only on definitive Telegram rejections. A transport failure
+// may mean the rich message was already delivered.
+function isRichSummaryRejection(error: unknown): boolean {
+    if (error instanceof TelegramBot.errors.TelegramError) {
+        return [400, 404, 413, 501].includes(error.response?.status ?? 0);
+    }
+    return error instanceof TelegramBot.errors.ParseError && [404, 501].includes(error.response?.status ?? 0);
+}
+
 // Telegram file_ids are base64url; local paths and URLs always contain "." "/" or ":"
 const TELEGRAM_FILE_ID_REGEX = /^[\w-]{20,}$/;
 
@@ -647,30 +656,60 @@ export default class HackerEmbassyBot extends TelegramBot {
         return super.sendChatAction(chatId, action, this.applyMessageContext(options, msg));
     }
 
+    private async sendPlainSummaryPart(
+        chatId: number,
+        text: string,
+        command: Nullable<Message>,
+        reply: SendMessageOptions["reply_parameters"],
+        progress?: Message
+    ): Promise<Nullable<Message>> {
+        const send = (parse_mode: "GFM" | "") =>
+            progress
+                ? this.editMessageTextExt(text, progress, { chat_id: chatId, message_id: progress.message_id, parse_mode })
+                : this.sendMessageExt(chatId, text, command, { reply_parameters: reply, parse_mode });
+
+        let result;
+        try {
+            result = await send("GFM");
+        } catch (error) {
+            if (!(error instanceof TelegramBot.errors.TelegramError) || error.response?.status !== 400) throw error;
+            result = await send("");
+        }
+        if (typeof result === "boolean") return result ? (progress ?? null) : null;
+        return result;
+    }
+
+    private sendRichSummaryPart(
+        chatId: number,
+        text: string,
+        command: Nullable<Message>,
+        reply: SendMessageOptions["reply_parameters"],
+        progress?: Message
+    ): Promise<Message> {
+        const rich_message = JSON.stringify({ markdown: text });
+        if (progress) {
+            return this.http.request<Message>("editMessageText", {
+                form: { chat_id: chatId, message_id: progress.message_id, rich_message },
+            });
+        }
+        return this.http.request<Message>("sendRichMessage", {
+            form: this.applyMessageContext({ chat_id: chatId, rich_message, reply_parameters: JSON.stringify(reply) }, command),
+        });
+    }
+
     async sendSummary(chatId: number, text: string, command: Nullable<Message>, progress?: Message): Promise<Nullable<Message>> {
         const reply = command ? { message_id: command.message_id, allow_sending_without_reply: true } : undefined;
-        const replyOptions = { reply_parameters: reply };
         let lastMessage: Nullable<Message> = null;
+        let editTarget = progress;
 
         const sendPlainParts = async (remaining: string) => {
             for (const part of splitAtParagraphs(remaining, 4096)) {
                 if (!part.trim()) continue;
-                const send = (parse_mode: "GFM" | "") =>
-                    progress && !lastMessage
-                        ? this.editMessageTextExt(part, progress, {
-                              chat_id: chatId,
-                              message_id: progress.message_id,
-                              parse_mode,
-                          })
-                        : this.sendMessageExt(chatId, part, command, { ...replyOptions, parse_mode });
-                let result;
-                try {
-                    result = await send("GFM");
-                } catch (error) {
-                    if (!(error instanceof TelegramBot.errors.TelegramError) || error.response?.status !== 400) throw error;
-                    result = await send("");
+                const sent = await this.sendPlainSummaryPart(chatId, part, command, reply, editTarget);
+                if (sent) {
+                    lastMessage = sent;
+                    editTarget = undefined;
                 }
-                if (result) lastMessage = typeof result === "boolean" ? (progress ?? null) : result;
             }
             return lastMessage;
         };
@@ -681,28 +720,11 @@ export default class HackerEmbassyBot extends TelegramBot {
             const parts = splitAtParagraphs(text, 32768);
             for (const [index, part] of parts.entries()) {
                 if (!part.trim()) continue;
-                const rich_message = JSON.stringify({ markdown: part });
                 try {
-                    lastMessage = await (progress && !lastMessage
-                        ? this.http.request<Message>("editMessageText", {
-                              form: { chat_id: chatId, message_id: progress.message_id, rich_message },
-                          })
-                        : this.http.request<Message>("sendRichMessage", {
-                              form: this.applyMessageContext(
-                                  { chat_id: chatId, rich_message, reply_parameters: JSON.stringify(reply) },
-                                  command
-                              ),
-                          }));
+                    lastMessage = await this.sendRichSummaryPart(chatId, part, command, reply, editTarget);
+                    editTarget = undefined;
                 } catch (error) {
-                    // Telegram can reject unsupported rich messages, oversized block trees or malformed markup.
-                    // A transport failure is ambiguous, so do not resend it in a different format.
-                    const rejected =
-                        error instanceof TelegramBot.errors.TelegramError &&
-                        [400, 404, 413, 501].includes(error.response?.status ?? 0);
-                    const unsupported =
-                        error instanceof TelegramBot.errors.ParseError && [404, 501].includes(error.response?.status ?? 0);
-                    if (!rejected && !unsupported) throw error;
-
+                    if (!isRichSummaryRejection(error)) throw error;
                     return await sendPlainParts(parts.slice(index).join(""));
                 }
             }
@@ -710,8 +732,8 @@ export default class HackerEmbassyBot extends TelegramBot {
             if (!lastMessage) throw error;
 
             logger.error(error);
-            await this.sendMessageExt(chatId, t("service.tldr.partialDelivery"), command, replyOptions).catch(error =>
-                logger.error(error)
+            await this.sendMessageExt(chatId, t("service.tldr.partialDelivery"), command, { reply_parameters: reply }).catch(
+                error => logger.error(error)
             );
         }
 

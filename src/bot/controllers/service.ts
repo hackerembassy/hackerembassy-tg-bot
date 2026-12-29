@@ -42,6 +42,13 @@ const botConfig = config.get<BotConfig>("bot");
 
 const DeprecatedReplacementMap = new Map<string, string>([["knock", "hey"]]);
 
+function formatSummaryHistory(entries: MessageHistoryEntry[]): string {
+    return entries
+        .filter(entry => entry.text)
+        .map(entry => `${entry.from}: ${entry.text}\n`)
+        .join("");
+}
+
 export default class ServiceController implements BotController {
     @Route(["clear"], OptionalParam(/(\d*)/), match => [match[1]])
     @UserRoles(Members)
@@ -118,10 +125,7 @@ export default class ServiceController implements BotController {
                 return await bot.editMessageTextExt(t("service.tldr.empty"), progress, editTarget);
             }
 
-            let prompt = promptOverride ?? t("service.tldr.prompt") + "\n\n";
-            for (const message of selectedMessages) {
-                if (message.text) prompt += `${message.from}: ${message.text}\n`;
-            }
+            const prompt = (promptOverride ?? t("service.tldr.prompt") + "\n\n") + formatSummaryHistory(selectedMessages);
 
             await bot.editMessageTextExt(t("service.tldr.progress"), progress, editTarget);
             const stream = await openwebui.generateOpenAiStream(prompt, undefined, botConfig.history.summaryModel, false);
@@ -150,34 +154,43 @@ export default class ServiceController implements BotController {
         return null;
     }
 
+    private static async getDailyDigestHistory(bot: HackerEmbassyBot, chatId: number, msg: Nullable<Message>) {
+        const { fromMs, toMs } = getTimeRange("yesterday");
+        const messages = bot.messageHistory.getInRange(chatId, fromMs, toMs);
+        if (messages.length === 0) return messages;
+
+        // Cron posts into General for forum chats. Its input must use the same topic.
+        let topicId: number | undefined;
+        if (msg) topicId = historyTopic(msg);
+        else if ((await bot.getChat(chatId)).is_forum) topicId = GENERAL_TOPIC_ID;
+
+        return messages.filter(entry => entry.topicId === topicId);
+    }
+
     @Route(["digest"])
     @UserRoles(TrustedMembers)
     @AllowedChats(PublicChats)
     @FeatureFlag("dailydigest")
     static async sendDailyDigestHandler(bot: HackerEmbassyBot, msg: Nullable<Message>, targetChatId?: number) {
-        if (msg && (!NonTopicChats.includes(msg.chat.id) || (msg.is_topic_message && historyTopic(msg) === undefined))) {
+        if (msg && (!NonTopicChats.includes(msg.chat.id) || !isSummaryHistoryChat(msg))) {
             return bot.sendMessageExt(msg.chat.id, t("service.tldr.notready"), msg);
         }
 
-        // Cron posts into General for forum chats. Its input must use the same topic.
         const chatId = msg?.chat.id ?? targetChatId ?? botConfig.chats.main;
-        const notifyEmpty = () => (msg ? bot.sendMessageExt(chatId, t("service.tldr.empty"), msg) : undefined);
-
         let progress: Nullable<Message> = null;
-        try {
-            const { fromMs, toMs } = getTimeRange("yesterday");
-            const messages = bot.messageHistory.getInRange(chatId, fromMs, toMs);
-            if (messages.length === 0) return notifyEmpty();
+        const notifyEmpty = () => {
+            const text = t("service.tldr.empty");
+            if (progress) {
+                return bot.editMessageTextExt(text, progress, { chat_id: chatId, message_id: progress.message_id });
+            }
+            return msg ? bot.sendMessageExt(chatId, text, msg) : undefined;
+        };
 
-            const topicId = msg ? historyTopic(msg) : (await bot.getChat(chatId)).is_forum ? GENERAL_TOPIC_ID : undefined;
-            const selectedMessages = messages.filter(entry => entry.topicId === topicId);
+        try {
+            const selectedMessages = await ServiceController.getDailyDigestHistory(bot, chatId, msg);
             if (selectedMessages.length === 0) return notifyEmpty();
 
-            let prompt = "";
-            for (const message of selectedMessages) {
-                if (message.text) prompt += `${message.from}: ${message.text}\n`;
-            }
-
+            const prompt = formatSummaryHistory(selectedMessages);
             if (msg) {
                 progress = await bot.sendMessageExt(chatId, t("service.tldr.progress"), msg, {
                     reply_parameters: { message_id: msg.message_id },
@@ -187,14 +200,7 @@ export default class ServiceController implements BotController {
 
             const summary = await openwebui.generateOpenAi(prompt, undefined, botConfig.history.digestModel, false);
 
-            if (!summary.trim()) {
-                if (progress)
-                    return await bot.editMessageTextExt(t("service.tldr.empty"), progress, {
-                        chat_id: chatId,
-                        message_id: progress.message_id,
-                    });
-                return notifyEmpty();
-            }
+            if (!summary.trim()) return await notifyEmpty();
 
             const text = `${t("service.digest.header")}\n\n${summary}`;
 

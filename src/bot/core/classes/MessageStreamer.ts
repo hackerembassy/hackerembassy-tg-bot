@@ -43,6 +43,7 @@ export default class MessageStreamer {
         let fullText = "";
         let window = 0;
         let currentScope: string | null = null;
+        let completed = false;
 
         try {
             for await (const incomingChunk of stream) {
@@ -54,6 +55,7 @@ export default class MessageStreamer {
                     throw new MessageStreamingError(chunk.error);
                 }
                 if (incomingChunk.scope === options.hiddenScope && options.hiddenScope && !chunk.done) continue;
+                completed = chunk.done;
 
                 const scopeTransition = this.resolveScopeTransition(chunk.scope, currentScope);
                 currentScope = scopeTransition.currentScope;
@@ -68,13 +70,22 @@ export default class MessageStreamer {
                 }
 
                 // Skip empty chunks
-                if (buffer.length === 0) continue;
+                if (!buffer.trim()) {
+                    if (completed) break;
+                    continue;
+                }
 
                 if (!messageToEdit) {
-                    messageToEdit = await this.withPlainTextFallback(chunk.done ? parseMode : "", pm =>
-                        callbacks.sendText(buffer, pm)
-                    );
-                    lastMessage = messageToEdit;
+                    const segments = buffer.length > MAX_MESSAGE_LENGTH ? chunkSubstr(buffer, MAX_MESSAGE_LENGTH) : [buffer];
+                    for (const [index, segment] of segments.entries()) {
+                        const finalized = chunk.done || index < segments.length - 1;
+                        messageToEdit = await this.withPlainTextFallback(finalized ? parseMode : "", pm =>
+                            callbacks.sendText(segment, pm)
+                        );
+                        lastMessage = messageToEdit;
+                    }
+                    buffer = segments.at(-1) ?? "";
+                    window = 0;
                 } else if (initialMessagePending || chunk.done || window >= MAX_STREAMING_WINDOW) {
                     // A length-driven cut can (and for long code-bearing replies, will) sever an open
                     // "**bold" or an unclosed code fence if done at an arbitrary character offset - so it's
@@ -111,7 +122,10 @@ export default class MessageStreamer {
 
                     window = 0;
                 }
+                if (completed) break;
             }
+
+            if (!completed) throw new MessageStreamingError("LLM stream ended before completion");
 
             // With a hidden scope, an all-hidden stream leaves nothing to show, so report it as empty
             const hasContent = options.hiddenScope ? !!fullText.trim() : true;

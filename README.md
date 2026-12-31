@@ -144,6 +144,7 @@ The embassy API has its own [deployment guide](deploy/embassy-api/README.md).
 
 - **Environment variables**: secrets and tokens, all described in [.env.example](.env.example). For development, put them into `.env` in the root folder.
 - **Config files**: defaults are in `config/default.json`; override them in `config/local.json`. See `config/schema.d.ts` for types. Ports are set by `api.port` (bot) and `embassy-api.service.port`. Hackerspace-specific features can be turned off in the `bot.features` section.
+- The **Open WebUI timeout** setting `neural.openwebui.idleTimeoutMs` defaults to `180000` (three minutes). It restarts on streamed answer, reasoning, or tool-call tokens and pauses while the bot is sending text to Telegram. Requests without a stream use the same setting as a total deadline.
 - **Translations**: put `translation.local.yaml` next to the default `translation.yaml` in `resources/locales`; it takes priority.
 - **SpaceAPI**: create `config/spaceapi.local.json` to replace the default `config/spaceapi.json`.
 

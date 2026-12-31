@@ -342,8 +342,6 @@ export default class StatusController implements BotController {
     @AllowedChats(PublicChats)
     static async shouldIGoHandler(bot: HackerEmbassyBot, msg: Message) {
         try {
-            void bot.sendChatAction(msg.chat.id, "typing", msg);
-
             const state = spaceService.getState();
             const inside = userService.getPeopleInside();
             const going = userService.getPeopleGoing();
@@ -356,9 +354,14 @@ export default class StatusController implements BotController {
                 inside: inside.length > 0 ? inside.map(u => u.user.username).join(", ") : 0,
             });
 
-            const aiResponse = await openAI.askChat(prompt, t("status.shouldigo.context"));
-
-            await bot.sendMessageExt(msg.chat.id, aiResponse, msg, { parse_mode: "GFM" });
+            await bot.sendLlmReply(
+                msg,
+                () => openAI.askChatStream(prompt, t("status.shouldigo.context")),
+                error => {
+                    logger.error(error);
+                    return t("status.shouldigo.fail");
+                }
+            );
         } catch (error) {
             logger.error(error);
             await bot.sendMessageExt(msg.chat.id, t("status.shouldigo.fail"), msg);

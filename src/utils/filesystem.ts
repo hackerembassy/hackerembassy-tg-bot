@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -73,13 +74,23 @@ export function readJsonFile<T>(filePath: string): T | undefined {
     }
 }
 
-export async function writeJsonFileAtomic(filePath: string, data: unknown): Promise<void> {
+export async function writeJsonFileAtomic(filePath: string, data: unknown, signal?: AbortSignal): Promise<void> {
     await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
 
-    const tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`);
-
-    await fs.promises.writeFile(tmpPath, JSON.stringify(data));
-    await fs.promises.rename(tmpPath, filePath);
+    const tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomUUID()}.tmp`);
+    try {
+        await fs.promises.writeFile(tmpPath, JSON.stringify(data), { signal });
+        if (signal) {
+            // A synchronous commit keeps the cancellation check and rename together.
+            signal.throwIfAborted();
+            fs.renameSync(tmpPath, filePath);
+        } else {
+            await fs.promises.rename(tmpPath, filePath);
+        }
+    } catch (error) {
+        await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+        throw error;
+    }
 }
 
 export type TemporaryFile = { data: Buffer; contentType: string };

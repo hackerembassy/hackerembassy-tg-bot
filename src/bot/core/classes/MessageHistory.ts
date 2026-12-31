@@ -28,7 +28,17 @@ export default class MessageHistory {
 
         const chatHistory = this.messageLog[chatId];
 
-        if (chatHistory.length >= this.limit) chatHistory.pop();
+        // Keep the existing chat-wide ordering and storage, but give each topic
+        // its own limit. Entries without a topic share a separate limit.
+        let entriesInScope = 0;
+        for (let index = 0; index < chatHistory.length;) {
+            const existing = chatHistory[index];
+            if (existing.topicId === entry.topicId && ++entriesInScope >= this.limit) {
+                chatHistory.splice(index, 1);
+            } else {
+                index++;
+            }
+        }
 
         const fullEntry: MessageHistoryEntry = {
             ...entry,
@@ -55,14 +65,15 @@ export default class MessageHistory {
         return this.messageLog[chatId]?.[from] ?? null;
     }
 
-    getAll(chatId: number): MessageHistoryEntry[] {
-        return this.messageLog[chatId] ?? [];
+    getAll(chatId: number, topicId?: number): MessageHistoryEntry[] {
+        const entries = this.messageLog[chatId] ?? [];
+        return topicId === undefined ? entries : entries.filter(entry => entry.topicId === topicId);
     }
 
-    // The chat history cap (limit) evicts the oldest entries regardless of age, so a wide range
-    // can silently return a partial window once eviction has happened - same as slicing by count.
-    getInRange(chatId: number, fromMs: number, toMs: number = Date.now()): MessageHistoryEntry[] {
-        return this.getAll(chatId)
+    // Retention is by entry count per topic (or per chat for unscoped entries),
+    // so a wide time range can return a partial window after eviction.
+    getInRange(chatId: number, fromMs: number, toMs: number = Date.now(), topicId?: number): MessageHistoryEntry[] {
+        return this.getAll(chatId, topicId)
             .filter(entry => entry.datetime >= fromMs && entry.datetime < toMs)
             .toReversed();
     }

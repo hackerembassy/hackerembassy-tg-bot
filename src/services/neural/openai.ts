@@ -1,8 +1,10 @@
 import config from "config";
-import { Headers } from "node-fetch";
+import fetch, { Headers } from "node-fetch";
 
 import { NeuralConfig } from "@config";
 import { fetchWithTimeout } from "@utils/network";
+
+import { openTimedChatStream, VisibleAnswer } from "./chatCompletionStream";
 
 const neuralConfig = config.get<NeuralConfig>("neural");
 
@@ -17,7 +19,7 @@ type ResponseChoice = {
     index: number;
     message: {
         role: string;
-        content: string;
+        content: string | null;
     };
     finish_reason: string;
     delta?: {
@@ -40,12 +42,12 @@ export type ChatCompletionResponse = {
     };
 };
 
-// Legacy non-streaming class to communicate with external OpenAI API
+// Direct client for the external OpenAI API
 // TODO: Remove this class and route through Open Web UI
 export class OpenAI {
     constructor(private readonly apiKey: string) {}
 
-    async askChat(prompt: string, context: string) {
+    private async requestChat(prompt: string, context: string, stream: boolean, signal?: AbortSignal) {
         if (!this.apiKey) throw new Error("OpenAI API key is not set");
 
         const myHeaders = new Headers();
@@ -54,6 +56,7 @@ export class OpenAI {
 
         const raw = JSON.stringify({
             model: neuralConfig.openai.model,
+            stream,
             messages: [
                 {
                     role: "system",
@@ -73,7 +76,10 @@ export class OpenAI {
             timeout: neuralConfig.openai.timeout,
         };
 
-        const response = await fetchWithTimeout("https://api.openai.com/v1/chat/completions", requestOptions);
+        const endpoint = "https://api.openai.com/v1/chat/completions";
+        const response = signal
+            ? await fetch(endpoint, { ...requestOptions, signal })
+            : await fetchWithTimeout(endpoint, requestOptions);
 
         if (!response.ok) {
             if (response.status >= 500) throw new Error(`OpenAI is not avaiable: ${response.statusText}`);
@@ -83,9 +89,22 @@ export class OpenAI {
             throw new Error(`${errorBody.error.type} ${errorBody.error.message}`);
         }
 
-        const body = (await response.json()) as ChatCompletionResponse;
+        return response;
+    }
 
-        return body.choices[0].message.content;
+    async askChat(prompt: string, context: string) {
+        const response = await this.requestChat(prompt, context, false);
+        const body = (await response.json()) as ChatCompletionResponse;
+        const answer = new VisibleAnswer();
+        return answer.push(body.choices[0].message.content ?? "") + answer.finish();
+    }
+
+    askChatStream(prompt: string, context: string) {
+        return openTimedChatStream(
+            signal => this.requestChat(prompt, context, true, signal),
+            neuralConfig.openai.timeout,
+            "OpenAI"
+        );
     }
 }
 

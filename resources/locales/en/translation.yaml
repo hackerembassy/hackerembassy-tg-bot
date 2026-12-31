@@ -527,6 +527,7 @@ embassy:
                 Car control in the /gaming team
             fail: ⚠️ It was not possible to generate an image, is /gaming definitely turned on and has not yet died from a ton of requests?
         ask:
+            progress: Thinking…
             help: |
                 🔮 Ask a question to the neural network. Available only in group space chats. Available models can be checked here /models
             usage: |
@@ -534,7 +535,7 @@ embassy:
                 #`/ask llama3.2:latest How to patch KDE under FreeBSD#`
                 💬 Ask GPT:
                 #`/gpt Write code in Python that inverts the input string#`
-                💬 Ask default Ollama model:
+                💬 Ask the default model:
                 #`/ollama What is Hackerspace?#`
             notset: ⚠️ Bot is not yet configured for this functionality
             error: ⚠️ Something went wrong, does the model exist and is it running?
@@ -705,7 +706,9 @@ service:
         replaced: |
             🔄 Use #`{{replacement}}#` instead
     tldr:
+        collecting: ⏳ Collecting messages…
         progress: ⏳ Summarizing…
+        partialDelivery: ⚠️ Could not send the rest of the summary.
         failed: ⚠️ Could not generate a summary
         prompt: |
             These are messages from a chat in a messenger. Mention main topics discussed by people and who was talking about them, provide a summary if needed

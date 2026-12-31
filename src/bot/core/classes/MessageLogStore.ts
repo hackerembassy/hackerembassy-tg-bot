@@ -2,7 +2,6 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import logger from "@services/common/logger";
-import { debounce } from "@utils/common";
 import { readJsonFile, writeJsonFileAtomic } from "@utils/filesystem";
 
 import { MessageHistoryEntry } from "../types";
@@ -15,18 +14,24 @@ export interface MessageLogStore {
     clearAll(): void;
 }
 
+interface PendingMessageLogWrite {
+    entries?: MessageHistoryEntry[];
+    timer?: ReturnType<typeof setTimeout>;
+    writing: boolean;
+    retryDelayMs?: number;
+    controller: AbortController;
+}
+
 /**
  * Persists one JSON file per chat under `dir`, so a write for one chat never touches another
  * chat's data and a crash mid-write can't corrupt more than that one chat's log.
  */
 export class FileMessageLogStore implements MessageLogStore {
-    // One debounced writer per chat, created lazily, so a write for one chat never resets
-    // another chat's pending timer the way a single shared debounce() call would.
-    private readonly debouncedWriters = new Map<string, ReturnType<typeof debounce>>();
+    private readonly writers = new Map<string, PendingMessageLogWrite>();
 
     constructor(
         private readonly dir: string,
-        private readonly debounceMs = 1000
+        private readonly flushIntervalMs = 1000
     ) {}
 
     private filePath(chatId: string | number): string {
@@ -52,26 +57,57 @@ export class FileMessageLogStore implements MessageLogStore {
 
     persist(chatId: string | number, entries: MessageHistoryEntry[]): void {
         const key = String(chatId);
-        let writer = this.debouncedWriters.get(key);
-
+        let writer = this.writers.get(key);
         if (!writer) {
-            // `entries` is the same live array reused across calls for this chatId (MessageHistory
-            // mutates it in place), so this closure always sees the latest content when it fires.
-            writer = debounce(() => {
-                void writeJsonFileAtomic(this.filePath(chatId), entries).catch(error => {
-                    logger.error(`Failed to persist message log for chat ${key}`);
-                    logger.error(error);
-                });
-            }, this.debounceMs);
-            this.debouncedWriters.set(key, writer);
+            writer = { writing: false, controller: new AbortController() };
+            this.writers.set(key, writer);
         }
 
-        writer();
+        writer.entries = entries;
+        this.scheduleWrite(key, writer);
+    }
+
+    private scheduleWrite(chatId: string, writer: PendingMessageLogWrite): void {
+        if (writer.timer || writer.writing) return;
+
+        // Flush on a fixed interval after the first unsaved update. Continuous
+        // messages in one topic must not delay saving the entire chat.
+        writer.timer = setTimeout(() => void this.flush(chatId, writer), writer.retryDelayMs ?? this.flushIntervalMs);
+        if (writer.retryDelayMs !== undefined) writer.timer.unref();
+    }
+
+    private async flush(chatId: string, writer: PendingMessageLogWrite): Promise<void> {
+        writer.timer = undefined;
+        const entries = writer.entries;
+        if (!entries) return;
+
+        writer.entries = undefined;
+        writer.writing = true;
+        try {
+            await writeJsonFileAtomic(this.filePath(chatId), entries, writer.controller.signal);
+            writer.retryDelayMs = undefined;
+        } catch (error) {
+            if (!writer.controller.signal.aborted) {
+                logger.error(`Failed to persist message log for chat ${chatId}`);
+                logger.error(error);
+                writer.entries ??= entries;
+                writer.retryDelayMs = Math.min((writer.retryDelayMs ?? this.flushIntervalMs) * 2, 30_000);
+            }
+        } finally {
+            writer.writing = false;
+        }
+
+        if (writer.controller.signal.aborted) return;
+        if (this.writers.get(chatId)?.entries) this.scheduleWrite(chatId, writer);
+        else this.writers.delete(chatId);
     }
 
     clearAll(): void {
-        for (const writer of this.debouncedWriters.values()) writer.cancel();
-        this.debouncedWriters.clear();
+        for (const writer of this.writers.values()) {
+            clearTimeout(writer.timer);
+            writer.controller.abort();
+        }
+        this.writers.clear();
 
         if (!existsSync(this.dir)) return;
 

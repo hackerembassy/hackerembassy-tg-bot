@@ -1,10 +1,11 @@
 import "reflect-metadata";
 import config from "config";
+import type { Message } from "node-telegram-bot-api";
 
 import { BotConfig, BotFeatureFlag } from "@config";
 import { UserRole } from "@data/types";
 
-import { OptionalRegExp } from "./helpers";
+import { historyTopic, OptionalRegExp } from "./helpers";
 import { BotController, MatchMapperFunction } from "./types";
 
 const botConfig = config.get<BotConfig>("bot");
@@ -37,6 +38,11 @@ export const NonTopicChats = [
     botConfig.chats.test,
     botConfig.chats.alerts,
 ];
+export function isSummaryHistoryChat(msg: Message): boolean {
+    if (msg.is_topic_message && msg.message_thread_id === undefined) return false;
+    return NonTopicChats.includes(msg.chat.id) || (PublicChats.includes(msg.chat.id) && historyTopic(msg) !== undefined);
+}
+
 export const ClosedChats = [botConfig.chats.alerts, botConfig.chats.horny, botConfig.chats.key];
 
 export interface RouteMetadata {

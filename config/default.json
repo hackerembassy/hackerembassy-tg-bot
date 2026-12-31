@@ -240,6 +240,7 @@
             "sampler": "Euler a"
         },
         "openwebui": {
+            "idleTimeoutMs": 180000,
             "base": "https://owo.hackem.cc",
             "model": "ollama-default",
             "toolIds": ["server:mcp:bot", "server:mcp:wiki"]

@@ -46,6 +46,26 @@ export function chunkSubstr(str: string, size: number) {
     return chunks;
 }
 
+export function splitAtParagraphs(text: string, limit: number): string[] {
+    const parts: string[] = [];
+
+    while (text.length > limit) {
+        const prefix = text.slice(0, limit);
+        const paragraphEnd = prefix.lastIndexOf("\n\n");
+        const lineEnd = prefix.lastIndexOf("\n");
+        let end = limit;
+        if (paragraphEnd > 0) end = paragraphEnd + 2;
+        else if (lineEnd > 0) end = lineEnd + 1;
+        // Keep a UTF-16 surrogate pair together when cutting a long single line.
+        if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+        parts.push(text.slice(0, end));
+        text = text.slice(end);
+    }
+
+    parts.push(text);
+    return parts;
+}
+
 export function replaceUnsafeSymbolsForAscii(message: string) {
     return message
         .replace(/\[.+?\]/, "")
